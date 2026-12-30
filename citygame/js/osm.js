@@ -84,7 +84,7 @@ export function area(r) {
   return s / 2;
 }
 
-function cleanRing(pts, ccw) {
+export function cleanRing(pts, ccw) {
   const r = [];
   for (const p of pts) if (!r.length || !same(p, r[r.length - 1])) r.push(p);
   while (r.length > 1 && same(r[0], r[r.length - 1])) r.pop();
@@ -215,7 +215,7 @@ export function parse(json, lat0, lon0) {
     const ring = cleanRing(outer, true);
     if (!ring || !near(ring)) return;
     city.buildings.push({
-      id, ring, holes: holes.map((h) => cleanRing(h, false)).filter(Boolean), height: buildingHeight(t, id),
+      id, ring, holes: holes.map((h) => cleanRing(h, false)).filter(Boolean), height: buildingHeight(t, id), guessed: !(num(t.height) > 1.5 || num(t['building:levels']) > 0),
       kind: t.building, color: /^#[0-9a-f]{6}$/i.test(t['building:colour'] || '') ? t['building:colour'] : null,
     });
   };

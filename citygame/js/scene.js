@@ -2,11 +2,12 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { HALF, MARGIN, inRing } from './osm.js';
 import { GRID, REACH } from './relief.js';
+import { TYPES, facadeType, facadeMaterials, pitched } from './facade.js';
+import { SHOT, roofColour } from './sat.js';
 
 const C = (h) => new THREE.Color(h);
 const SKY = 0xbfe0ef;
 const COLORS = { grass: 0x86a860, park: 0x7fa956, wood: 0x5f8f48, pitch: 0x5fa562, sand: 0xdcc796, water: 0x3f8fbd, parking: 0x6d7075, paved: 0xb9b2a6 };
-const WALLS = [0xe9ddc7, 0xd9b48f, 0xc98f6b, 0xefe9dd, 0xb8c4c9, 0xd8c9a3, 0xa9685a, 0xc4cbb8, 0xe3c5a8, 0x9fb0bb];
 const ROOFS = [0x8a5a4a, 0x6f7a80, 0x93897a, 0x7c4c42, 0x5e6970];
 
 // Layers of the ground lie exactly on the terrain triangles. They do not write
@@ -65,65 +66,79 @@ class Flat {
   }
 }
 
-function windowTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, 128, 128);
-  g.fillStyle = '#e4e1dc'; g.fillRect(0, 120, 128, 8);
-  g.fillStyle = '#f7f5f0'; g.fillRect(30, 26, 68, 76);
-  g.fillStyle = '#5d7486'; g.fillRect(35, 31, 27, 66); g.fillRect(66, 31, 27, 66);
-  g.fillStyle = '#8fa9b8'; g.fillRect(35, 31, 27, 22); g.fillRect(66, 31, 27, 22);
-  g.fillStyle = '#c9c4ba'; g.fillRect(27, 102, 74, 5);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  return t;
-}
-
-function buildHouses(city, scene, photo) {
-  const chunks = new Map(), SIZE = 160;
-  const bag = () => ({ p: [], n: [], c: [], u: [] }), span = (HALF + MARGIN) * 2;
+function buildHouses(city, scene, photo, shot) {
+  const chunks = new Map(), SIZE = 280, span = (HALF + MARGIN) * 2, v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  const bag = () => ({ p: [], n: [], c: [], u: [] });
+  // the usual tint of the whole picture is dust and haze, not paint
+  const cast = [0, 0, 0];
+  if (shot) { for (let i = 0; i < shot.length; i++) cast[i % 3] += (shot[i] * 3) / shot.length; const m = (cast[0] + cast[1] + cast[2]) / 3; for (let k = 0; k < 3; k++) cast[k] -= m; }
   for (const b of city.buildings) {
+    const type = facadeType(b), { bay, colours } = TYPES[type];
     const k = `${Math.floor(b.ring[0][0] / SIZE)},${Math.floor(b.ring[0][1] / SIZE)}`;
-    if (!chunks.has(k)) chunks.set(k, { wall: bag(), roof: bag() });
-    const { wall, roof } = chunks.get(k);
+    if (!chunks.has(k)) chunks.set(k, {});
+    const chunk = chunks.get(k), wall = (chunk[type] ??= bag()), roof = (chunk.roof ??= bag());
     const seed = Math.abs((b.id * 2654435761) | 0);
-    const wc = C(b.color || WALLS[seed % WALLS.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
-    const H = b.height, floors = Math.max(1, Math.round(H / 3.1)), Y = b.top, L = b.low - 0.3, under = (L - b.ground) / H;
+    const wc = C(b.color || colours[seed % colours.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
+    const seen = shot && roofColour(shot, b);
+    if (seen) {      // 10 m pixels mix the roof with its yard, so the hue is brought out again
+      const m = (seen[0] + seen[1] + seen[2]) / 3, [r, g, bl] = seen.map((v, k) => Math.max(0, Math.min(1, ((v + (v - m - cast[k]) * 1.8) * 0.9) / 255)));
+      rc.lerp(new THREE.Color().setRGB(r, g, bl, THREE.SRGBColorSpace), 0.88);
+    }
+    const H = b.height, floors = type === 'shed' ? 1 : Math.max(1, Math.round(H / 3.1)), Y = b.top, L = b.low - 0.3, v0 = (floors * (L - b.ground)) / H;
     if (photo) rc.set(0xffffff);
     for (const r of [b.ring, ...b.holes]) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], l = Math.hypot(bx - ax, bz - az);
       if (l < 0.01) continue;
       const nx = -(bz - az) / l, nz = (bx - ax) / l;
-      // whole windows only; short walls stay blank
-      const u = l < 2.2 ? 0 : Math.max(1, Math.round(l / 3.2)), v = H < 3 ? 0 : floors, v0 = v * under;
-      const q = [[ax, L, az, 0, v0], [bx, L, bz, u, v0], [bx, Y, bz, u, v], [ax, L, az, 0, v0], [bx, Y, bz, u, v], [ax, Y, az, 0, v]];
+      const u = l < bay * 0.45 ? 0 : Math.max(1, Math.round(l / bay));      // whole windows only; short walls stay blank
+      const q = [[ax, L, az, 0, v0], [bx, L, bz, u, v0], [bx, Y, bz, u, floors], [ax, L, az, 0, v0], [bx, Y, bz, u, floors], [ax, Y, az, 0, floors]];
       for (const [x, y, z, s, t] of q) {
-        wall.p.push(x, y, z); wall.n.push(nx, 0, nz); wall.u.push(u ? s : 0.05, v && u ? t : 0.5);
+        wall.p.push(x, y, z); wall.n.push(nx, 0, nz); wall.u.push(u ? s : 0.12, u ? t : 0.12);
         const d = y === Y ? 1 : 0.8;       // a little darker near the ground
         wall.c.push(wc.r * d, wc.g * d, wc.b * d);
       }
     }
+    const top = (x, y, z, nx, ny, nz, c = rc) => {
+      roof.p.push(x, y, z); roof.n.push(nx, ny, nz); roof.c.push(c.r, c.g, c.b);
+      if (photo) roof.u.push(x / span + 0.5, 0.5 - z / span);
+    };
+    const slopes3 = type === 'home' ? pitched(b) : null;
+    if (slopes3) {
+      slopes3.forEach((t, i) => {
+        v1.set(t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]); v2.set(t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]);
+        v1.cross(v2).normalize();
+        for (const p of t) top(...p, v1.x, v1.y, v1.z, i > 3 && !photo ? wc : rc);
+      });
+      continue;
+    }
     const all = [b.ring, ...b.holes].flat();
     const V = (r) => r.map((p) => new THREE.Vector2(p[0], -p[1]));
-    for (const f of THREE.ShapeUtils.triangulateShape(V(b.ring), b.holes.map(V))) for (const i of f) {
-      if (!all[i]) continue;
-      roof.p.push(all[i][0], Y, all[i][1]); if (photo) roof.u.push(all[i][0] / span + 0.5, 0.5 - all[i][1] / span); roof.n.push(0, 1, 0); roof.c.push(rc.r, rc.g, rc.b);
-    }
+    for (const f of THREE.ShapeUtils.triangulateShape(V(b.ring), b.holes.map(V))) for (const i of f) if (all[i]) top(all[i][0], Y, all[i][1], 0, 1, 0);
   }
-  const mWall = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture() });
-  const mRoof = new THREE.MeshLambertMaterial({ vertexColors: true, map: photo });
-  for (const { wall, roof } of chunks.values()) for (const [d, m] of [[wall, mWall], [roof, mRoof]]) {
+  const mats = facadeMaterials();
+  mats.roof = new THREE.MeshLambertMaterial({ vertexColors: true, map: photo });
+  for (const chunk of chunks.values()) for (const [type, d] of Object.entries(chunk)) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(d.p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(d.n, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(d.c, 3));
     if (d.u.length) g.setAttribute('uv', new THREE.Float32BufferAttribute(d.u, 2));
-    const mesh = new THREE.Mesh(g, m);
+    const mesh = new THREE.Mesh(g, mats[type]);
     mesh.castShadow = mesh.receiveShadow = true;
     scene.add(mesh);
   }
+}
+
+// the ground as the satellite saw it: soft patches of real colour
+function groundTint(shot) {
+  const c = document.createElement('canvas');
+  c.width = c.height = SHOT;
+  const g = c.getContext('2d'), d = g.createImageData(SHOT, SHOT);
+  for (let i = 0; i < SHOT * SHOT; i++) { for (let k = 0; k < 3; k++) d.data[i * 4 + k] = shot[i * 3 + k] * 0.72 + [183, 181, 150][k] * 0.28; d.data[i * 4 + 3] = 255; }
+  g.putImageData(d, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 function buildTerrain(relief, scene, photo) {
@@ -204,11 +219,20 @@ function buildGround(city, relief, scene, photo) {
   scene.add(fence);
 }
 
-function buildTrees(city, world, scene) {
+function buildTrees(city, world, scene, crowns) {
   let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const list = city.trees.slice(0, 2500);
-  for (const a of city.areas) {
+  // the crown map knows where trees really stand; without it parks are planted at random
+  const list = [];
+  const water = city.areas.filter((a) => a.kind === 'water' && a.ring);
+  const clear = (x, z) => {
+    const s = world.street(x, z, 16, (r) => r.drive);
+    return !(s && s.d < s.road.width / 2 + 0.6) && !world.inside(x, z) && !water.some((a) => inRing(x, z, a.ring));
+  };
+  for (const [x, z, h] of crowns || []) if (list.length < 6000 && clear(x, z)) list.push([x, z, h]);
+  if (!list.length) list.push(...city.trees.slice(0, 2500));
+  else crowns = list;
+  if (crowns !== list) for (const a of city.areas) {
     if (!a.ring || !/park|wood/.test(a.kind)) continue;
     const xs = a.ring.map((p) => p[0]), zs = a.ring.map((p) => p[1]);
     const x0 = Math.min(...xs), z0 = Math.min(...zs), w = Math.max(...xs) - x0, d = Math.max(...zs) - z0;
@@ -223,26 +247,31 @@ function buildTrees(city, world, scene) {
     }
   }
   if (!list.length) return;
-  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.2, 2.4, 5).translate(0, 1.2, 0), new THREE.MeshLambertMaterial({ color: 0x6e5238 }), list.length);
-  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.7, 1).translate(0, 3.6, 0), new THREE.MeshLambertMaterial({ flatShading: true }), list.length);
-  const o = new THREE.Object3D(), c = new THREE.Color();
-  list.forEach(([x, z], i) => {
-    o.position.set(x, world.relief.at(x, z), z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.8 + rnd() * 0.8); o.updateMatrix();
-    trunk.setMatrixAt(i, o.matrix); crown.setMatrixAt(i, o.matrix);
-    crown.setColorAt(i, c.setHSL(0.25 + rnd() * 0.08, 0.4, 0.3 + rnd() * 0.1));
-  });
-  crown.castShadow = true;
-  scene.add(trunk, crown);
+  const trunk = new THREE.CylinderGeometry(0.14, 0.2, 2.4, 5).translate(0, 1.2, 0), crown = new THREE.IcosahedronGeometry(1.7, 1).translate(0, 3.6, 0);
+  const mt = new THREE.MeshLambertMaterial({ color: 0x6e5238 }), mc = new THREE.MeshLambertMaterial({ flatShading: true });
+  const o = new THREE.Object3D(), c = new THREE.Color(), cells = new Map();
+  for (const t of list) { const k = `${Math.floor(t[0] / 190)},${Math.floor(t[1] / 190)}`; if (cells.has(k)) cells.get(k).push(t); else cells.set(k, [t]); }
+  for (const part of cells.values()) {          // squares, so that trees behind the camera cost nothing
+    const T = new THREE.InstancedMesh(trunk, mt, part.length), K = new THREE.InstancedMesh(crown, mc, part.length);
+    part.forEach(([x, z, h], i) => {
+      const s = h ? Math.min(4.2, h / 5.3) : 0.8 + rnd() * 0.8, w = h ? 0.55 * s + 0.6 : s;      // real height; tall trees are slimmer
+      o.position.set(x, world.relief.at(x, z), z); o.rotation.y = rnd() * 6; o.scale.set(w, s, w); o.updateMatrix(); K.setMatrixAt(i, o.matrix);
+      const t = 0.7 + w * 0.3; o.scale.set(t, s, t); o.updateMatrix(); T.setMatrixAt(i, o.matrix);      // the trunk thickens slower than the crown
+      K.setColorAt(i, c.setHSL(0.25 + rnd() * 0.08, 0.4, 0.3 + rnd() * 0.1));
+    });
+    K.castShadow = true;
+    scene.add(T, K);
+  }
 }
 
-export function buildCity(city, world, scene, { far = null, photo = null } = {}) {
+export function buildCity(city, world, scene, { far = null, photo = null, sat = null } = {}) {
   let map = null;
   if (photo) { map = new THREE.CanvasTexture(photo); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
-  buildTerrain(world.relief, scene, map);
+  buildTerrain(world.relief, scene, map || (sat?.shot ? groundTint(sat.shot) : null));
   if (far) buildHorizon(far, world.relief.base, scene, SKY);
   buildGround(city, world.relief, scene, map);
-  buildHouses(city, scene, map);
-  buildTrees(city, world, scene);
+  buildHouses(city, scene, map, sat?.shot);
+  buildTrees(city, world, scene, sat?.trees);
 }
 
 // ------------------------------------------------------------------ people

@@ -7,10 +7,10 @@ import { buildCity, People, Cars, makeStage } from './scene.js';
 const $ = (s) => document.querySelector(s);
 const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
 
-export function startGame(city, input, { heading = null, relief, far = null, photo = null } = {}) {
+export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null } = {}) {
   const world = new World(city, relief), H = (x, z) => world.relief.at(x, z);
   const { renderer, scene, camera, light, watch } = makeStage($('#view'));
-  buildCity(city, world, scene, { far, photo });
+  buildCity(city, world, scene, { far, photo, sat });
 
   // the player appears at the real point, or beside the house that stands there
   const me = { ...world.freeSpot(0, 0), yaw: 0, vx: 0, vz: 0, phase: 0, amp: 0, car: null };

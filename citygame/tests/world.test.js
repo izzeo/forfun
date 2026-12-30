@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, askAny, HALF } from '../js/osm.js';
 import { World, stepCar, carSpeed, placePed, stepPed, collideCars } from '../js/world.js';
 import { demoArea } from '../js/demo.js';
+import { utm, mgrs, gbaFile, mergeHouses, plantTrees, openCog } from '../js/sat.js';
 import { Relief, decodePng } from '../js/relief.js';
 import { deflateSync } from 'node:zlib';
 
@@ -160,4 +161,56 @@ test('elevation png is read exactly, with every row filter', async () => {
   const png = Buffer.concat([Buffer.alloc(8), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.from(rows.flat()))), chunk('IEND', Buffer.alloc(0))]);
   const { data } = await decodePng(new Uint8Array(png).buffer);
   px.forEach((r, y) => { for (let x = 0; x < w; x++) assert.equal(data[y * w + x], r[x * 3] * 256 + r[x * 3 + 1] + r[x * 3 + 2] / 256 - 32768); });
+});
+
+// ------------------------------------------------------------------ satellite data
+test('satellite tiles are addressed correctly', () => {
+  assert.equal(mgrs(38.5737, 68.7864), '42SVH');
+  assert.equal(mgrs(55.76, 37.6185), '37UDB');
+  assert.equal(mgrs(-33.8688, 151.2093), '56HLH');
+  const { E, N } = utm(55.76, 37.6185);
+  assert.ok(Math.abs(E - 413340) < 60 && Math.abs(N - 6180270) < 400, `${E} ${N}`);
+  assert.equal(gbaFile(38.57, 68.78), 'e065_n40_e070_n35.parquet');
+  assert.equal(gbaFile(-1.2, -2), 'w005_n00_e000_s05.parquet');
+});
+
+test('houses from space fill gaps, never contradict the map', () => {
+  const sq = (x, z, s) => [[x, z], [x + s, z], [x + s, z + s], [x, z + s]];
+  const b = (id, ring, guessed) => ({ id, ring: [...ring].reverse(), holes: [], height: 6, guessed, kind: 'yes' });
+  const c = { buildings: [b(1, sq(0, 0, 10), true), b(2, sq(50, 0, 10), false)], roads: [{ pts: [[-100, 100], [100, 100]], width: 8, drive: true }], areas: [] };
+  const r = mergeHouses(c, [{ osm: 1, h: 17, ring: sq(0, 0, 10) }, { osm: 2, h: 40, ring: sq(50, 0, 10) }, { osm: 77, h: 9, ring: sq(-50, 0, 10) },
+    { osm: null, h: 5, ring: sq(4, 4, 10) }, { osm: null, h: 5, ring: sq(0, 95, 10) }, { osm: null, h: 0, ring: sq(0, 40, 10) }]);
+  assert.deepEqual(r, { heights: 1, added: 1 });
+  assert.deepEqual(c.buildings.map((q) => q.height), [17, 6, 4]);
+});
+
+test('trees stand on crowns only', () => {
+  const t = plantTrees((x, z) => (Math.hypot(x - 100, z + 50) < 6 ? 12 : 0));
+  assert.ok(t.length >= 1 && t.length <= 9 && t.every(([x, z, h]) => Math.hypot(x - 100, z + 50) < 6.1 && h === 12));
+});
+
+test('cog reader finds the right pixels across tiles', async () => {
+  const T = 16, W = 32, val = (x, y) => x * 100 + y, blocks = [];
+  for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+    const a = new Int16Array(T * T);
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) a[y * T + x] = val(i * T + x, j * T + y) - (x ? val(i * T + x - 1, j * T + y) : 0);
+    blocks.push(deflateSync(Buffer.from(a.buffer)));
+  }
+  const f = Buffer.alloc(65536 + 8192);
+  let pos = 65536;
+  const offs = blocks.map((q) => { q.copy(f, pos); pos += q.length; return pos - q.length; });
+  f.write('II'); f.writeUInt16LE(42, 2); f.writeUInt32LE(8, 4);
+  const tags = [[256, 3, [W]], [257, 3, [W]], [258, 3, [16]], [259, 3, [8]], [317, 3, [2]], [322, 3, [T]], [323, 3, [T]], [324, 4, offs], [325, 4, blocks.map((q) => q.length)], [33550, 12, [10, 10, 0]], [33922, 12, [0, 0, 0, 5000, 9000, 0]]];
+  f.writeUInt16LE(tags.length, 8);
+  let ext = 400;
+  tags.forEach(([t, ty, v], i) => {
+    const p = 10 + i * 12, w = { 3: 2, 4: 4, 12: 8 }[ty], put = (o) => v.forEach((q, k) => (ty === 3 ? f.writeUInt16LE(q, o + k * 2) : ty === 4 ? f.writeUInt32LE(q, o + k * 4) : f.writeDoubleLE(q, o + k * 8)));
+    f.writeUInt16LE(t, p); f.writeUInt16LE(ty, p + 2); f.writeUInt32LE(v.length, p + 4);
+    if (v.length * w <= 4) put(p + 8); else { f.writeUInt32LE(ext, p + 8); put(ext); ext += v.length * w; }
+  });
+  const cog = await openCog('x', null, async (u, a, b) => new Uint8Array(f.subarray(a, b)).buffer);
+  assert.deepEqual(cog.px(5000 + 175, 9000 - 85), [17.5, 8.5]);
+  const img = await cog.read(10, 3, 30, 25, -1);
+  for (const [x, y] of [[10, 3], [15, 15], [16, 16], [29, 24], [17, 8]]) assert.equal(img.nearest(x + 0.5, y + 0.5), val(x, y));
+  assert.equal(img.nearest(31, 4), -1);
 });
