@@ -1,0 +1,270 @@
+// Collisions, the street graph and the rules of movement. No graphics here,
+// so all of it can be tested in Node.
+import { HALF, inRing } from './osm.js';
+
+const CELL = 16;
+const key = (i, j) => i * 4096 + j;
+
+export class Grid {
+  constructor() { this.cells = new Map(); }
+  add(s) {
+    const c = (v) => Math.floor(v / CELL) + 2048;
+    for (let i = c(Math.min(s.ax, s.bx)); i <= c(Math.max(s.ax, s.bx)); i++) {
+      for (let j = c(Math.min(s.az, s.bz)); j <= c(Math.max(s.az, s.bz)); j++) {
+        const k = key(i, j), l = this.cells.get(k);
+        if (l) l.push(s); else this.cells.set(k, [s]);
+      }
+    }
+  }
+  each(x, z, r, fn) {
+    const c = (v) => Math.floor(v / CELL) + 2048;
+    for (let i = c(x - r); i <= c(x + r); i++) for (let j = c(z - r); j <= c(z + r); j++) {
+      const l = this.cells.get(key(i, j));
+      if (l) for (const s of l) fn(s);
+    }
+  }
+}
+
+export function closest(s, x, z) {
+  const dx = s.bx - s.ax, dz = s.bz - s.az;
+  const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+  return [s.ax + dx * t, s.az + dz * t];
+}
+
+export class World {
+  constructor(city) {
+    this.city = city;
+    this.walls = new Grid();
+    this.streets = new Grid();
+    this.boxes = city.buildings.map((b) => {
+      const xs = b.ring.map((p) => p[0]), zs = b.ring.map((p) => p[1]);
+      return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+    });
+    for (const b of city.buildings) for (const r of [b.ring, ...b.holes]) {
+      for (let i = 0; i < r.length; i++) {
+        const p = r[i], q = r[(i + 1) % r.length];
+        this.walls.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], h: b.height });
+      }
+    }
+    // street graph: OSM ways that meet share the very same point
+    this.nodes = new Map();
+    this.edges = [];
+    const node = (p) => {
+      const k = `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+      if (!this.nodes.has(k)) this.nodes.set(k, { x: p[0], z: p[1], out: [] });
+      return this.nodes.get(k);
+    };
+    for (const r of city.roads) for (let i = 1; i < r.pts.length; i++) {
+      const p = r.pts[i - 1], q = r.pts[i];
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      this.streets.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], road: r });
+      if (len < 0.3) continue;
+      const a = node(p), b = node(q);
+      const e = { a, b, len, road: r };
+      a.out.push(e); b.out.push(e);
+      if ([p, q].every(([x, z]) => Math.abs(x) < HALF && Math.abs(z) < HALF)) this.edges.push(e);
+    }
+  }
+
+  inside(x, z) {
+    return this.city.buildings.some((b, i) => {
+      const q = this.boxes[i];
+      return x > q[0] && x < q[2] && z > q[1] && z < q[3] && inRing(x, z, b.ring) && !b.holes.some((h) => inRing(x, z, h));
+    });
+  }
+
+  // keep a circle out of walls and inside the district; returns the push direction or null
+  push(o, r) {
+    let nx = 0, nz = 0, hit = false;
+    this.walls.each(o.x, o.z, r, (s) => {
+      const [cx, cz] = closest(s, o.x, o.z);
+      const dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz);
+      if (d >= r || d < 1e-6) return;
+      const k = (r - d) / d;
+      o.x += dx * k; o.z += dz * k;
+      nx += dx / d; nz += dz / d; hit = true;
+    });
+    const lim = HALF - r;
+    if (o.x > lim) { o.x = lim; nx--; hit = true; } else if (o.x < -lim) { o.x = -lim; nx++; hit = true; }
+    if (o.z > lim) { o.z = lim; nz--; hit = true; } else if (o.z < -lim) { o.z = -lim; nz++; hit = true; }
+    const n = Math.hypot(nx, nz);
+    return hit && n > 1e-6 ? [nx / n, nz / n] : null;
+  }
+
+  // how much of the way from a to b (0..1) is free of walls; heights are linear along the way
+  sight(ax, ay, az, bx, by, bz) {
+    let best = 1;
+    const dx = bx - ax, dz = bz - az;
+    this.walls.each((ax + bx) / 2, (az + bz) / 2, Math.max(Math.abs(dx), Math.abs(dz)) / 2 + 0.1, (s) => {
+      const ex = s.bx - s.ax, ez = s.bz - s.az, den = dx * ez - dz * ex;
+      if (Math.abs(den) < 1e-9) return;
+      const t = ((s.ax - ax) * ez - (s.az - az) * ex) / den;
+      const u = ((s.ax - ax) * dz - (s.az - az) * dx) / den;
+      if (t > 0 && t < best && u >= 0 && u <= 1 && ay + (by - ay) * t < s.h) best = t;
+    });
+    return best;
+  }
+
+  street(x, z, r = 30, test = () => true) {
+    let best = null, bd = r;
+    this.streets.each(x, z, r, (s) => {
+      if (!test(s.road)) return;
+      const [cx, cz] = closest(s, x, z), d = Math.hypot(x - cx, z - cz);
+      if (d < bd) { bd = d; best = { road: s.road, x: cx, z: cz, d, yaw: Math.atan2(s.bx - s.ax, s.bz - s.az) }; }
+    });
+    return best;
+  }
+
+  // the nearest point to (x, z) where a person can stand
+  freeSpot(x, z, r = 0.8) {
+    for (let d = 0; d < 700; d += 2) {
+      const n = Math.max(1, Math.round(d * 1.5));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2, p = { x: x + Math.cos(a) * d, z: z + Math.sin(a) * d };
+        if (Math.abs(p.x) > HALF - r || Math.abs(p.z) > HALF - r || this.inside(p.x, p.z)) continue;
+        const q = { ...p };
+        this.push(q, r);
+        if (Math.hypot(p.x - q.x, p.z - q.z) < 0.01) return p;
+      }
+    }
+    return { x, z };
+  }
+}
+
+// ------------------------------------------------------------------ car
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+export const turnTo = (a, b, k) => a + wrap(b - a) * k;
+export const CAR_R = 0.95, CAR_AXLE = 1.35;
+
+export function stepCar(c, ctl, dt, world) {
+  const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);        // forward
+  let vf = c.vx * fx + c.vz * fz;                          // speed along the car
+  let vs = c.vx * -fz + c.vz * fx;                         // slip to the right
+  if (ctl.gas > 0) vf += (vf < 0 ? 20 : 9.5 * Math.max(0, 1 - vf / 40)) * ctl.gas * dt;
+  if (ctl.gas < 0) vf += (vf > 0.5 ? 22 : 7 * Math.max(0, 1 + vf / 9)) * ctl.gas * dt;
+  const drag = (ctl.gas ? 0.05 : 0.55) + (ctl.hand ? 0.9 : 0);
+  vf *= Math.exp(-drag * dt);
+  if (!ctl.gas && Math.abs(vf) < 0.15) vf = 0;
+  vs *= Math.exp(-(ctl.hand ? 1.4 : 9) * dt);
+  c.steer += (ctl.steer - c.steer) * Math.min(1, dt * 9);
+  const angle = (c.steer * 0.62) / (1 + Math.abs(vf) / 13);
+  c.yaw = wrap(c.yaw - (vf * Math.tan(angle) / 2.7) * (ctl.hand ? 1.5 : 1) * dt);
+  c.vx = vf * fx - vs * fz; c.vz = vf * fz + vs * fx;
+  c.x += c.vx * dt; c.z += c.vz * dt;
+  c.spin += vf * dt / 0.34;
+  // three circles along the body stand for its shape
+  let impact = 0;
+  for (const k of [CAR_AXLE, 0, -CAR_AXLE]) {
+    const sx = Math.sin(c.yaw) * k, sz = Math.cos(c.yaw) * k;
+    const p = { x: c.x + sx, z: c.z + sz };
+    const n = world.push(p, CAR_R);
+    if (!n) continue;
+    c.x = p.x - sx; c.z = p.z - sz;
+    const into = c.vx * n[0] + c.vz * n[1];
+    if (into < 0) {
+      impact = Math.max(impact, -into);
+      c.vx -= n[0] * into * 1.25; c.vz -= n[1] * into * 1.25;
+      if (k) c.yaw = wrap(c.yaw + (n[0] * sz - n[1] * sx) * Math.min(1.5, -into) * 0.02);
+    }
+  }
+  return impact;
+}
+
+export const carSpeed = (c) => c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
+
+// cars push each other apart and share speed
+export function collideCars(cars) {
+  let impact = 0;
+  for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
+    const a = cars[i], b = cars[j];
+    if (Math.abs(a.x - b.x) > 6 || Math.abs(a.z - b.z) > 6) continue;
+    for (const p of [CAR_AXLE, 0, -CAR_AXLE]) for (const q of [CAR_AXLE, 0, -CAR_AXLE]) {
+      const dx = b.x + Math.sin(b.yaw) * q - a.x - Math.sin(a.yaw) * p;
+      const dz = b.z + Math.cos(b.yaw) * q - a.z - Math.cos(a.yaw) * p;
+      const d = Math.hypot(dx, dz);
+      if (d >= CAR_R * 2 || d < 1e-6) continue;
+      const nx = dx / d, nz = dz / d, half = (CAR_R * 2 - d) / 2;
+      a.x -= nx * half; a.z -= nz * half; b.x += nx * half; b.z += nz * half;
+      const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+      if (rel >= 0) continue;
+      impact = Math.max(impact, -rel);
+      a.vx += nx * rel * 0.6; a.vz += nz * rel * 0.6; b.vx -= nx * rel * 0.6; b.vz -= nz * rel * 0.6;
+    }
+  }
+  return impact;
+}
+
+// ------------------------------------------------------------------ passers-by
+export const PED_R = 0.35;
+const pick = (l) => l[Math.floor(Math.random() * l.length)];
+
+export function placePed(p, world, me, minD, maxD) {
+  for (let i = 0; i < 40 && world.edges.length; i++) {
+    const e = pick(world.edges), t = Math.random();
+    const x = e.a.x + (e.b.x - e.a.x) * t, z = e.a.z + (e.b.z - e.a.z) * t;
+    const d = Math.hypot(x - me.x, z - me.z);
+    if (d < minD || d > maxD) continue;
+    const fwd = Math.random() < 0.5;
+    Object.assign(p, { from: fwd ? e.a : e.b, to: fwd ? e.b : e.a, edge: e, side: Math.random() < 0.5 ? 1 : -1,
+      pace: 1.1 + Math.random() * 0.7, down: 0, scared: 0, stuck: 0, vx: 0, vz: 0, alive: true });
+    const [ox, oz] = lane(p);
+    p.x = x + ox; p.z = z + oz;
+    if (world.inside(p.x, p.z)) continue;
+    p.yaw = Math.atan2(p.to.x - p.from.x, p.to.z - p.from.z);
+    return true;
+  }
+  p.alive = false;
+  return false;
+}
+
+// people keep to the pavement: an offset to one side of the street axis
+function lane(p) {
+  const w = p.edge.road.drive ? p.edge.road.width / 2 + 1.1 : p.edge.road.width * 0.25;
+  const dx = (p.to.x - p.from.x) / p.edge.len, dz = (p.to.z - p.from.z) / p.edge.len;
+  return [-dz * w * p.side, dx * w * p.side];
+}
+
+export function stepPed(p, dt, world, threats) {
+  if (p.down > 0) {
+    p.down -= dt;
+    p.x += p.vx * dt; p.z += p.vz * dt;
+    const k = Math.exp(-2.5 * dt); p.vx *= k; p.vz *= k;
+    world.push(p, PED_R);
+    if (p.down <= 0) p.scared = 6;
+    return;
+  }
+  let dx, dz, speed = p.pace;
+  p.scared = Math.max(0, p.scared - dt);
+  let flee = null;
+  for (const c of threats) {
+    const ex = p.x - c.x, ez = p.z - c.z, d = Math.hypot(ex, ez), v = Math.hypot(c.vx, c.vz);
+    if (v > 5 && d < 5 + v * 0.7 && c.vx * ex + c.vz * ez > 0) { flee = [ex, ez, c]; break; }
+  }
+  if (flee) {
+    // jump aside, across the path of the car
+    const [ex, ez, c] = flee, s = Math.sign(c.vx * ez - c.vz * ex) || 1, v = Math.hypot(c.vx, c.vz);
+    dx = (-c.vz / v) * s; dz = (c.vx / v) * s; speed = 4.6; p.scared = 3;
+  } else {
+    const [ox, oz] = lane(p);
+    dx = p.to.x + ox - p.x; dz = p.to.z + oz - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1.2) {
+      const ways = p.to.out.filter((e) => e !== p.edge);
+      const e = ways.length ? pick(ways) : p.edge;
+      const from = p.to;
+      if (e === p.edge) p.side = -p.side;
+      p.from = from; p.to = e.a === from ? e.b : e.a; p.edge = e;
+      return;
+    }
+    dx /= d; dz /= d;
+    if (p.scared > 0) speed = 3.4;
+  }
+  p.yaw = turnTo(p.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
+  const x0 = p.x, z0 = p.z;
+  p.x += dx * speed * dt; p.z += dz * speed * dt;
+  world.push(p, PED_R);
+  p.speed = Math.hypot(p.x - x0, p.z - z0) / dt;
+  p.stuck = p.speed < speed * 0.3 ? p.stuck + dt : 0;
+  if (p.stuck > 1.5) { [p.from, p.to] = [p.to, p.from]; p.side = -p.side; p.stuck = 0; p.turns = (p.turns || 0) + 1; }
+  if (p.turns > 3) { p.turns = 0; p.alive = false; }
+}
