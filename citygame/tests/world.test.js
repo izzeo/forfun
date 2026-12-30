@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, askAny, HALF } from '../js/osm.js';
 import { World, stepCar, carSpeed, placePed, stepPed, collideCars } from '../js/world.js';
 import { demoArea } from '../js/demo.js';
+import { sunAt, moodAt, Quality } from '../js/light.js';
 import { utm, mgrs, gbaFile, mergeHouses, plantTrees, openCog } from '../js/sat.js';
 import { Relief, decodePng } from '../js/relief.js';
 import { deflateSync } from 'node:zlib';
@@ -213,4 +214,22 @@ test('cog reader finds the right pixels across tiles', async () => {
   const img = await cog.read(10, 3, 30, 25, -1);
   for (const [x, y] of [[10, 3], [15, 15], [16, 16], [29, 24], [17, 8]]) assert.equal(img.nearest(x + 0.5, y + 0.5), val(x, y));
   assert.equal(img.nearest(31, 4), -1);
+});
+
+// ------------------------------------------------------------------ light and quality
+test('the sun stands where it should', () => {
+  const noon = sunAt(38.56, 68.78, new Date('2026-06-21T07:27:00Z'));      // local solar noon in Dushanbe
+  assert.ok(Math.abs(noon.alt - (90 - 38.56 + 23.44)) < 0.3 && Math.abs(noon.az - 180) < 3, JSON.stringify(noon));
+  assert.ok(sunAt(38.56, 68.78, new Date('2026-12-30T01:00:00Z')).alt < -10, 'six in the morning in winter is dark');
+  const rise = sunAt(38.56, 68.78, new Date('2026-12-30T02:49:00Z'));      // about sunrise
+  assert.ok(Math.abs(rise.alt) < 2 && Math.abs(rise.az - 120) < 4, JSON.stringify(rise));
+  assert.ok(moodAt(-30).glow === 1 && moodAt(60).glow === 0 && moodAt(5).top.every((v) => v >= 0 && v <= 1));
+});
+
+test('quality drops for a slow phone and returns under a 30 fps cap', () => {
+  const run = (cost, secs) => { const q = new Quality(4); for (let t = 0; t < secs;) { const d = cost(q.level); q.frame(d); t += d; } return q.level; };
+  assert.equal(run(() => 1 / 60, 30), 0);
+  assert.equal(run((l) => [0.036, 0.028, 0.017, 0.012][l], 40), 2);
+  assert.equal(run(() => 1 / 30, 60), 0, 'low power mode keeps the full picture');
+  assert.equal(run(() => 0.06, 60), 3);
 });

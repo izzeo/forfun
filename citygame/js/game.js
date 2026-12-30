@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { HALF } from './osm.js';
 import { World, stepCar, carSpeed, collideCars, placePed, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
+import { sunAt, TIMES } from './light.js';
 import { buildCity, People, Cars, makeStage } from './scene.js';
 
 const $ = (s) => document.querySelector(s);
@@ -9,8 +10,14 @@ const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
 
 export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null } = {}) {
   const world = new World(city, relief), H = (x, z) => world.relief.at(x, z);
-  const { renderer, scene, camera, light, watch } = makeStage($('#view'));
+  const { renderer, scene, camera, light, watch, hour, quality } = makeStage($('#view'));
   buildCity(city, world, scene, { far, photo, sat });
+  // the real hour of the place, or the one chosen with the button
+  let time = 0;
+  const showTime = () => hour(TIMES[time][1] || sunAt(city.lat, city.lon));
+  showTime(); setInterval(() => time || showTime(), 60000);
+  const setTime = (i) => { time = i % TIMES.length; $('#time').textContent = TIMES[time][0]; showTime(); };
+  $('#time').onclick = () => setTime(time + 1);
 
   // the player appears at the real point, or beside the house that stands there
   const me = { ...world.freeSpot(0, 0), yaw: 0, vx: 0, vz: 0, phase: 0, amp: 0, car: null };
@@ -216,12 +223,12 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
 
   // ---- frame
   let last = performance.now(), acc = 0, tick = 0;
-  function draw() {
+  function draw(dt = 0) {
     if (me.car) people.hide(0); else people.set(0, me.x, H(me.x, me.z), me.z, me.yaw, me.phase, me.amp);
     peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, H(p.x, p.z), p.z, p.yaw, p.phase, p.down > 0 ? 0.15 : Math.min(0.9, 0.25 + (p.speed || 0) * 0.16), p.fall || 0) : people.hide(i + 1)));
     people.flush();
     cars.forEach((c, i) => carView.set(i, c, world.relief)); carView.flush();
-    light(me.x, H(me.x, me.z), me.z);
+    light(me.x, H(me.x, me.z), me.z, me.car, dt);
     renderer.render(scene, camera);
   }
   function frame(now) {
@@ -232,7 +239,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     acc += dt;
     while (acc >= STEP) { step(STEP); if (tick++ % 2) stepPeople(STEP * 2); acc -= STEP; }
     moveCamera(dt);
-    draw();
+    draw(dt);
     if (real < 0.5) watch(real);
     if (toastT > 0 && (toastT -= dt) <= 0) msg.classList.remove('on');
     if (tick % 4 < 2) drawMini(me.x, me.z, camYaw);
@@ -248,6 +255,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null);
-  const state = { me, cars, peds, world, city, renderer, camera, toast };
+  const state = { me, cars, peds, world, city, renderer, camera, toast, setTime, quality };
   return state;
 }

@@ -2,6 +2,7 @@
 // is known: purpose, height and footprint.
 import * as THREE from '../vendor/three.module.min.js';
 import { area } from './osm.js';
+import { dress, texture, rnd } from './look.js';
 
 // bay: metres of wall per picture, colours: walls that suit the type
 export const TYPES = {
@@ -23,62 +24,141 @@ export function facadeType(b) {
   return k === 'apartments' || k === 'residential' ? 'panel' : s > 2500 && h < 7 ? 'shed' : 'civic';
 }
 
-const glass = (g, x, y, w, h) => {
-  g.fillStyle = '#4f6575'; g.fillRect(x, y, w, h);
-  g.fillStyle = '#87a1b0'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w * 0.75, y); g.lineTo(x + w * 0.2, y + h); g.lineTo(x, y + h); g.fill();
+// Every type has two pictures: the storeys (4 bays x 4 storeys, all windows a little
+// different) and the ground floor (4 bays). A second picture `info` tells the
+// shader what each spot is: red - glass, green - light at night, blue - its tint.
+const B = 256;
+
+class Painter {
+  constructor(rows, k) {
+    this.k = k;
+    this.a = document.createElement('canvas'); this.i = document.createElement('canvas');
+    this.a.width = 4 * B; this.a.height = rows * B; this.i.width = 2 * B; this.i.height = (rows * B) / 2;
+    this.g = this.a.getContext('2d'); this.m = this.i.getContext('2d'); this.m.scale(0.5, 0.5);
+    this.g.fillStyle = '#fff'; this.g.fillRect(0, 0, 4 * B, rows * B);
+    this.m.fillStyle = '#000'; this.m.fillRect(0, 0, 4 * B, rows * B);
+  }
+  rect(c, x, y, w, h) { this.g.fillStyle = c; this.g.fillRect(x, y, w, h); }
+  // plaster: stains, grain, rain marks
+  worn(rows) {
+    const g = this.g;
+    for (let i = 0; i < 90 * rows; i++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '70,60,50' : '255,255,255'},${0.02 + rnd() * 0.05})`; g.beginPath(); g.ellipse(rnd() * 4 * B, rnd() * rows * B, 10 + rnd() * 70, 8 + rnd() * 40, rnd() * 3, 0, 7); g.fill(); }
+    for (let i = 0; i < 5000 * rows; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,.055)' : 'rgba(255,255,255,.09)'; g.fillRect(rnd() * 4 * B, rnd() * rows * B, 2, 2); }
+  }
+  shadow(x, y, w, h, blur = 14, dy = 6) { const g = this.g; g.save(); g.shadowColor = 'rgba(30,25,20,.5)'; g.shadowBlur = blur; g.shadowOffsetY = dy; g.fillStyle = '#777'; g.fillRect(x, y, w, h); g.restore(); }
+  glass(x, y, w, h, lit = rnd() < 0.42) {
+    const g = this.g, t = g.createLinearGradient(x, y, x, y + h), warm = rnd();
+    t.addColorStop(0, '#25323b'); t.addColorStop(1, '#4b5b64');
+    g.fillStyle = t; g.fillRect(x, y, w, h);
+    const cur = rnd();
+    if (cur < 0.55) {      // curtains
+      g.fillStyle = ['rgba(236,228,210,.62)', 'rgba(214,196,170,.55)', 'rgba(196,208,206,.5)'][(cur * 5.4) | 0];
+      const s = w * (0.16 + rnd() * 0.24); g.fillRect(x, y, s, h); g.fillRect(x + w - s, y, s, h);
+    }
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x, y, w, h * 0.09);
+    const m = this.m, l = lit ? 110 + rnd() * 145 : 0, b = warm > 0.82 ? 210 : warm * 70;
+    m.fillStyle = `rgb(${cur < 0.55 ? 175 : 235},${l | 0},${b | 0})`; m.fillRect(x, y, w, h);
+    if (lit) { const q = m.createLinearGradient(x, y, x, y + h); q.addColorStop(0, 'rgba(0,0,0,0)'); q.addColorStop(1, `rgba(150,${(l * 0.45) | 0},${b | 0},.8)`); m.fillStyle = q; m.fillRect(x, y, w, h); }
+  }
+  frame(x, y, w, h, n = 2, c = '#f4f2ec', lit) {
+    this.shadow(x - 7, y - 7, w + 14, h + 14);
+    this.rect(c, x - 7, y - 7, w + 14, h + 14);
+    const s = (w - (n - 1) * 6) / n;
+    lit ??= rnd() < 0.42;
+    for (let i = 0; i < n; i++) this.glass(x + i * (s + 6), y, s, h, lit);
+    this.rect('#a89f90', x - 12, y + h + 7, w + 24, 7);
+  }
+  aircon(x, y) {
+    this.shadow(x, y, 52, 36, 10, 8);
+    this.rect('#e4e4df', x, y, 52, 36); this.g.fillStyle = '#8f9291'; this.g.beginPath(); this.g.arc(x + 20, y + 18, 13, 0, 7); this.g.fill();
+    this.g.strokeStyle = '#dcdcd8'; this.g.lineWidth = 2; for (let k = 0; k < 3; k++) { this.g.beginPath(); this.g.arc(x + 20, y + 18, 4 + k * 4, 0, 7); this.g.stroke(); }
+    this.rect('#8a8a86', x + 38, y + 6, 10, 24);
+  }
+  door(x, y, w, h, c = '#5b4636') {
+    this.shadow(x - 8, y - 8, w + 16, h + 8);
+    this.rect('#cfc8ba', x - 8, y - 8, w + 16, h + 8); this.rect(c, x, y, w, h);
+    this.rect('rgba(0,0,0,.25)', x + w / 2 - 1, y, 2, h); this.glass(x + 8, y + 12, w / 2 - 14, h * 0.32, true); this.glass(x + w / 2 + 6, y + 12, w / 2 - 14, h * 0.32, true);
+    this.rect('#d8c48a', x + w / 2 + 4, y + h * 0.55, 4, 12);
+  }
+  // a canopy with a lamp above the entrance
+  porch(x, y, w) { this.shadow(x, y, w, 16, 16, 12); this.rect('#8d8a85', x, y, w, 16); this.m.fillStyle = 'rgb(0,230,40)'; this.m.fillRect(x + w / 2 - 9, y + 17, 18, 7); }
+  shop(x, c) {
+    this.rect('#4a4d50', x + 8, 62, B - 16, B - 62);
+    this.glass(x + 16, 72, 130, 158, true); this.glass(x + 156, 72, 78, 176, true);
+    this.rect('#33373a', x + 192, 72, 5, 176); this.rect('#d6d8d8', x + 184, 150, 4, 34);
+    for (let k = 0; k < 7; k++) this.rect(['#c8553d', '#e0b04a', '#4f7f6b', '#d9d4c5'][(rnd() * 4) | 0], x + 24 + k * 17, 176 + rnd() * 18, 11, 48);
+    this.shadow(x + 4, 14, B - 8, 44, 12, 8); this.rect(c, x + 4, 14, B - 8, 44);
+    this.m.fillStyle = 'rgb(0,95,120)'; this.m.fillRect(x + 4, 14, B - 8, 44);
+    // the sign: strokes instead of words, so no real shop is named
+    this.g.fillStyle = '#fffaf0'; this.m.fillStyle = 'rgb(0,235,120)';
+    let q = x + 44 + rnd() * 20; while (q < x + B - 60) { const w = 8 + rnd() * 14; this.g.fillRect(q, 26, w, 20); this.m.fillRect(q, 26, w, 20); q += w + 6; }
+  }
+}
+
+const UPPER = {
+  home(p, x, y) {
+    p.frame(x + 78, y + 72, 100, 98, 2);
+    p.rect('#e6e0d2', x + 62, y + 50, 132, 9);
+  },
+  panel(p, x, y, i) {
+    p.rect('#a8a398', x, y, B, 4); p.rect('#a8a398', x, y, 4, B); p.rect('#a8a398', x + 126, y, 4, B);
+    p.frame(x + 28, y + 66, 72, 104, 2);
+    if (rnd() < 0.3) p.aircon(x + 34, y + 194);
+    p.shadow(x + 140, y + 140, 106, 98, 18, 10);
+    const open = rnd() < 0.3;
+    if (open) { p.rect('#6d675e', x + 142, y + 46, 102, 100); p.frame(x + 156, y + 58, 40, 88, 1); for (let k = 0; k < 4; k++) p.rect(['#c65b4a', '#e9e6df', '#4d7ea0', '#d8b45a'][(rnd() * 4) | 0], x + 200 + k * 11, y + 62, 9, 26 + rnd() * 16); }
+    else { p.rect('#efeee9', x + 142, y + 46, 102, 100); const l = rnd() < 0.4; for (let k = 0; k < 3; k++) p.glass(x + 147 + k * 32, y + 52, 28, 88, l); }
+    p.rect(['#cfc7b4', '#b9c2bd', '#cdb49a', '#c9c9c4'][(i * 7 + (rnd() * 2 | 0)) % 4], x + 142, y + 146, 102, 90);
+    p.g.fillStyle = 'rgba(0,0,0,.13)'; for (let k = 0; k < 8; k++) p.g.fillRect(x + 148 + k * 12, y + 150, 3, 82);
+    p.rect('#7f7b73', x + 138, y + 236, 110, 9);
+  },
+  tower(p, x, y) {
+    p.rect('#cdc7ba', x, y + 242, B, 14); p.rect('rgba(0,0,0,.18)', x, y, B, 6);
+    p.frame(x + 20, y + 42, 78, 170, 2, '#4d5154');
+    if (rnd() < 0.25) p.aircon(x + 34, y + 218);
+    p.shadow(x + 126, y + 4, 110, 240, 16, 4); p.rect('#dedbd3', x + 124, y, 116, B);
+    const l = rnd() < 0.45; for (let k = 0; k < 3; k++) p.glass(x + 131 + k * 35, y + 24, 31, 150, l);
+    p.g.fillStyle = 'rgba(120,140,145,.75)'; p.g.fillRect(x + 131, y + 180, 101, 52); p.rect('#bdb8ac', x + 122, y + 238, 120, 18);
+  },
+  civic(p, x, y) {
+    p.rect('#e4decf', x, y, 26, B); p.rect('rgba(0,0,0,.14)', x + 26, y, 6, B); p.rect('#e4decf', x + 230, y, 26, B); p.rect('rgba(0,0,0,.06)', x + 224, y, 6, B);
+    p.rect('#d3cbb9', x, y + 238, B, 18); p.rect('rgba(0,0,0,.16)', x, y, B, 6);
+    p.frame(x + 66, y + 48, 124, 150, 3);
+    p.rect('#e9e3d5', x + 52, y + 24, 152, 12);
+  },
+  shed(p, x, y) {
+    p.g.fillStyle = 'rgba(0,0,0,.10)'; for (let i = 0; i < 16; i++) p.g.fillRect(x + i * 16, y, 5, B);
+    p.g.fillStyle = 'rgba(255,255,255,.25)'; for (let i = 0; i < 16; i++) p.g.fillRect(x + i * 16 + 6, y, 3, B);
+    p.frame(x + 66, y + 40, 124, 38, 4, '#8b9194');
+  },
 };
-const frame = (g, x, y, w, h, n = 2) => {
-  g.fillStyle = '#fbfaf6'; g.fillRect(x - 5, y - 5, w + 10, h + 10);
-  const s = (w - (n - 1) * 5) / n;
-  for (let i = 0; i < n; i++) glass(g, x + i * (s + 5), y, s, h);
-};
-// each picture is one storey high and one bay wide; white takes the wall colour
-const DRAW = {
-  home(g) {
-    frame(g, 78, 70, 100, 100, 2);
-    g.fillStyle = '#b9ab95'; g.fillRect(68, 178, 120, 9);
-    g.fillStyle = '#e6e2d8'; g.fillRect(0, 0, 256, 8);
+const LOWER = {
+  home(p, i) { if (i === 1) { p.door(i * B + 88, 58, 80, 198, '#6b4a34'); p.porch(i * B + 62, 34, 132); } else UPPER.home(p, i * B, 0); },
+  panel(p, i) {
+    p.rect('#a8a398', i * B, 0, B, 4); p.rect('#a8a398', i * B, 0, 4, B); p.rect('#a8a398', i * B + 126, 0, 4, B);
+    p.frame(i * B + 28, 60, 72, 100, 2);
+    if (i === 2) { p.door(i * B + 146, 66, 92, 190, '#59616a'); p.porch(i * B + 132, 40, 120); } else p.frame(i * B + 150, 60, 80, 100, 2);
+    p.g.strokeStyle = 'rgba(60,60,60,.8)'; p.g.lineWidth = 3; for (let k = 0; k < 6; k++) { p.g.beginPath(); p.g.moveTo(i * B + 30 + k * 14, 60); p.g.lineTo(i * B + 30 + k * 14, 160); p.g.stroke(); }
   },
-  panel(g) {
-    g.fillStyle = '#c4c0b6'; g.fillRect(0, 0, 256, 4); g.fillRect(0, 252, 256, 4); g.fillRect(0, 0, 4, 256); g.fillRect(126, 0, 4, 256);
-    frame(g, 30, 66, 70, 104, 2);
-    // a glazed balcony in every second panel
-    g.fillStyle = '#8d8a84'; g.fillRect(140, 232, 106, 12);
-    g.fillStyle = '#fbfaf6'; g.fillRect(142, 52, 102, 96);
-    for (let i = 0; i < 3; i++) glass(g, 147 + i * 32, 58, 28, 84);
-    g.fillStyle = '#d5d0c4'; g.fillRect(142, 148, 102, 84);
-    g.fillStyle = '#bdb8ac'; for (let i = 0; i < 6; i++) g.fillRect(150 + i * 16, 152, 3, 76);
-  },
-  tower(g) {
-    g.fillStyle = '#dedad1'; g.fillRect(0, 244, 256, 12);
-    frame(g, 20, 40, 76, 176, 2);
-    g.fillStyle = '#a9b4b8'; g.fillRect(128, 0, 108, 256);
-    for (let i = 0; i < 3; i++) glass(g, 133 + i * 34, 30, 30, 206);
-    g.fillStyle = '#f3f1ec'; g.fillRect(122, 238, 120, 18);
-  },
-  civic(g) {
-    g.fillStyle = '#d9d4c7'; g.fillRect(0, 0, 22, 256); g.fillRect(234, 0, 22, 256); g.fillRect(0, 240, 256, 16);
-    frame(g, 62, 44, 132, 160, 3);
-    g.fillStyle = '#cbc5b6'; g.fillRect(50, 210, 156, 10); g.fillRect(50, 28, 156, 9);
-  },
-  shed(g) {
-    g.fillStyle = '#d7d8d6'; for (let i = 0; i < 16; i++) g.fillRect(i * 16, 0, 5, 256);
-    g.fillStyle = '#6d7f89'; g.fillRect(70, 40, 116, 38);
-    g.fillStyle = '#e9e9e6'; for (let i = 1; i < 4; i++) g.fillRect(70 + i * 29, 40, 3, 38);
-  },
+  tower(p, i) { p.rect('#77736c', i * B, 0, B, B); if (i === 1) { p.door(i * B + 70, 60, 116, 196, '#3a4046'); p.porch(i * B + 40, 32, 176); } else p.frame(i * B + 40, 50, 176, 150, 4, '#3f4346', rnd() < 0.7); },
+  civic(p, i) { if (i === 2) { p.rect('#e4decf', i * B, 0, 26, B); p.door(i * B + 74, 62, 108, 194, '#6a4b35'); p.porch(i * B + 44, 32, 168); } else UPPER.civic(p, i * B, 0); },
+  shed(p, i) { UPPER.shed(p, i * B, 0); if (i % 2) { p.shadow(i * B + 34, 60, 188, 196); p.rect('#8f979b', i * B + 34, 60, 188, 196); p.g.fillStyle = 'rgba(0,0,0,.2)'; for (let k = 0; k < 12; k++) p.g.fillRect(i * B + 34, 66 + k * 16, 188, 3); } },
+  shop(p, i) { p.shop(i * B, ['#9c3b30', '#2f6656', '#2b4f77', '#b07a2a'][i]); },
 };
 
+// { home: material, home0: its ground floor, ..., shop: shops on the ground floor, wall: bare plaster }
 export function facadeMaterials() {
-  return Object.fromEntries(Object.entries(DRAW).map(([name, draw]) => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const g = c.getContext('2d');
-    g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
-    draw(g);
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    return [name, new THREE.MeshLambertMaterial({ vertexColors: true, map: t })];
-  }));
+  const out = {};
+  const make = (name, rows, paint) => {
+    const p = new Painter(rows);
+    p.worn(rows);
+    paint(p);
+    const map = texture(p.a), info = texture(p.i, false);
+    out[name] = dress(new THREE.MeshLambertMaterial({ vertexColors: true, map }), { gloss: 'glass', info });
+  };
+  for (const [name, f] of Object.entries(UPPER)) make(name, 4, (p) => { for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) f(p, i * B, j * B, j * 4 + i); });
+  for (const [name, f] of Object.entries(LOWER)) make(name === 'shop' ? name : name + '0', 1, (p) => { for (let i = 0; i < 4; i++) f(p, i); });
+  return out;
 }
 
 // A pitched roof for a small four-cornered house: two slopes and two gables.
