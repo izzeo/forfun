@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, askAny, HALF } from '../js/osm.js';
 import { World, stepCar, carSpeed, placePed, stepPed, collideCars } from '../js/world.js';
 import { demoArea } from '../js/demo.js';
+import { Relief, decodePng } from '../js/relief.js';
+import { deflateSync } from 'node:zlib';
 
 const LAT = 38.56, LON = 68.78;
 const city = parse(demoArea(LAT, LON), LAT, LON);
@@ -120,4 +122,42 @@ test('busy, silent and broken map servers are skipped', async (t) => {
   assert.deepEqual((await askAny(['busy', 'silent', 'partial', 'good'], 'q', { patience: 20 })).elements, [1]);
   assert.deepEqual(asked, ['busy', 'silent', 'partial', 'good']);
   await assert.rejects(askAny(['busy', 'partial'], 'q', { patience: 20 }));
+});
+
+// ------------------------------------------------------------------ relief
+const hill = new Relief((x, z) => 800 + 30 * Math.sin(x / 90) + 20 * Math.cos(z / 70));
+
+test('relief is zero at the start point and continuous', () => {
+  assert.ok(Math.abs(hill.at(0, 0)) < 1e-4);
+  for (let x = -400; x < 400; x += 0.7) assert.ok(Math.abs(hill.at(x + 0.01, x * 0.6) - hill.at(x, x * 0.6)) < 0.02);
+});
+
+test('draped pieces keep the area and lie flat on the terrain', () => {
+  const tri = [[-33, 12], [71, 95], [48, -57]], size = (q) => { let s = 0; q.forEach((a, i) => { const b = q[(i + 1) % q.length]; s += a[0] * b[1] - b[0] * a[1]; }); return Math.abs(s / 2); };
+  const parts = hill.drape(tri);
+  assert.ok(parts.length > 20 && Math.abs(parts.reduce((s, q) => s + size(q), 0) - size(tri)) < 1e-6);
+  for (const q of parts) {
+    const c = [0, 1].map((k) => q.reduce((s, p) => s + p[k], 0) / q.length), mean = q.reduce((s, p) => s + hill.at(...p), 0) / q.length;
+    assert.ok(Math.abs(hill.at(...c) - mean) < 1e-3);
+  }
+});
+
+test('hills slow the car down, houses reach the ground at every corner', () => {
+  const run = (k) => { const c = car(), w = new World({ buildings: [], roads: [], areas: [], trees: [] }, new Relief((x, z) => z * k)); for (let i = 0; i < 240; i++) stepCar(c, { gas: 1, steer: 0, hand: false }, 1 / 60, w); return c.z; };
+  assert.ok(run(0.15) < run(0) - 3 && run(-0.15) > run(0) + 3);
+  const c = parse(demoArea(LAT, LON), LAT, LON);
+  new World(c, hill);
+  for (const b of c.buildings) for (const p of b.ring) assert.ok(b.low <= hill.at(...p) && b.top > b.low);
+});
+
+test('elevation png is read exactly, with every row filter', async () => {
+  const w = 5, h = 5, px = Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => [131, (x * 37 + y * 91) % 256, (x * y * 53) % 256]).flat());
+  const rows = px.map((r, y) => { const f = y; return [f, ...r.map((v, i) => { const a = i > 2 ? r[i - 3] : 0, b = y ? px[y - 1][i] : 0, c = i > 2 && y ? px[y - 1][i - 3] : 0;
+    const q = a + b - c, d = [a, b, c].map((t) => Math.abs(q - t)), paeth = d[0] <= d[1] && d[0] <= d[2] ? a : d[1] <= d[2] ? b : c;
+    return (v - [0, a, b, (a + b) >> 1, paeth][f]) & 255; })]; });
+  const chunk = (t, d) => { const o = Buffer.alloc(12 + d.length); o.writeUInt32BE(d.length); o.write(t, 4); d.copy(o, 8); return o; };
+  const ihdr = Buffer.from([0, 0, 0, w, 0, 0, 0, h, 8, 2, 0, 0, 0]);
+  const png = Buffer.concat([Buffer.alloc(8), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.from(rows.flat()))), chunk('IEND', Buffer.alloc(0))]);
+  const { data } = await decodePng(new Uint8Array(png).buffer);
+  px.forEach((r, y) => { for (let x = 0; x < w; x++) assert.equal(data[y * w + x], r[x * 3] * 256 + r[x * 3 + 1] + r[x * 3 + 2] / 256 - 32768); });
 });

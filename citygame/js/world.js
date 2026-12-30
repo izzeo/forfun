@@ -1,6 +1,7 @@
 // Collisions, the street graph and the rules of movement. No graphics here,
 // so all of it can be tested in Node.
 import { HALF, inRing } from './osm.js';
+import { Relief } from './relief.js';
 
 const CELL = 16;
 const key = (i, j) => i * 4096 + j;
@@ -32,18 +33,23 @@ export function closest(s, x, z) {
 }
 
 export class World {
-  constructor(city) {
-    this.city = city;
+  constructor(city, relief = new Relief()) {
+    this.city = city; this.relief = relief;
     this.walls = new Grid();
     this.streets = new Grid();
     this.boxes = city.buildings.map((b) => {
       const xs = b.ring.map((p) => p[0]), zs = b.ring.map((p) => p[1]);
       return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
     });
+    for (const b of city.buildings) {
+      // a house stands level: from its lowest corner up to its height above the middle ground
+      const hs = b.ring.map((p) => relief.at(p[0], p[1]));
+      b.low = Math.min(...hs); b.ground = hs.reduce((s, h) => s + h, 0) / hs.length; b.top = b.ground + b.height;
+    }
     for (const b of city.buildings) for (const r of [b.ring, ...b.holes]) {
       for (let i = 0; i < r.length; i++) {
         const p = r[i], q = r[(i + 1) % r.length];
-        this.walls.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], h: b.height });
+        this.walls.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], h: b.top });
       }
     }
     // street graph: OSM ways that meet share the very same point
@@ -142,6 +148,8 @@ export function stepCar(c, ctl, dt, world) {
   let vs = c.vx * -fz + c.vz * fx;                         // slip to the right
   if (ctl.gas > 0) vf += (vf < 0 ? 20 : 9.5 * Math.max(0, 1 - vf / 40)) * ctl.gas * dt;
   if (ctl.gas < 0) vf += (vf > 0.5 ? 22 : 7 * Math.max(0, 1 + vf / 9)) * ctl.gas * dt;
+  // hills: slower up, faster down; a car left alone on a slope holds its brake
+  if (ctl.gas || Math.abs(vf) > 0.6) vf -= 6 * Math.max(-0.3, Math.min(0.3, (world.relief.at(c.x + fx, c.z + fz) - world.relief.at(c.x - fx, c.z - fz)) / 2)) * dt;
   const drag = (ctl.gas ? 0.05 : 0.55) + (ctl.hand ? 0.9 : 0);
   vf *= Math.exp(-drag * dt);
   if (!ctl.gas && Math.abs(vf) < 0.15) vf = 0;

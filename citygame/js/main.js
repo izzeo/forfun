@@ -1,6 +1,9 @@
 // Start screens: where to play, loading the map, errors.
 import { fetchArea, parse } from './osm.js';
 import { demoArea } from './demo.js';
+import { loadRelief } from './relief.js';
+import { loadPhoto } from './photo.js';
+import { ARCGIS_KEY } from './config.js';
 import { Input } from './input.js';
 
 const $ = (s) => document.querySelector(s);
@@ -39,6 +42,8 @@ async function load(lat, lon) {
   target = [lat, lon];
   stage('Загружаю карту', 'Улицы и дома вокруг, квадрат 1 × 1 км. Обычно это 5–20 секунд.');
   let json;
+  // heights and photos are extras: without them the game still starts
+  const extras = Promise.all([loadRelief(lat, lon), ARCGIS_KEY ? loadPhoto(lat, lon, ARCGIS_KEY) : null]);
   try {
     json = await fetchArea(lat, lon, (i) => { if (i > 1) $('#detail').textContent = 'Сервер карты занят, пробую запасной.'; });
   } catch (e) {
@@ -50,21 +55,25 @@ async function load(lat, lon) {
     return stage('Здесь почти ничего нет на карте', 'В OpenStreetMap для этого места нет улиц и домов. Выберите точку в городе.', true);
   }
   remember('citygame-place', [lat, lon]);
-  play(city);
+  $('#detail').textContent = 'Улицы готовы, загружаю рельеф.';
+  const [ground, photo] = await extras;
+  play(city, { ...ground, photo });
 }
 
-async function play(city) {
+async function play(city, extra = {}) {
   stage('Строю город', `Домов: ${city.buildings.length}, участков дорог: ${city.roads.length}`);
   await paint();
   try {
     const { startGame } = await import('./game.js');
     $('#hud').hidden = false;
-    const game = startGame(city, input);
+    const game = startGame(city, input, extra);
     input.attach($('#view'), $('#stick'), $('#stick i'));
     for (const n of ['run', 'gas', 'brake', 'hand', 'act']) input.button($('#' + n), n);
     $('#hint').textContent = 'WASD или стрелки: движение · Shift: бег · E: сесть и выйти · Пробел: занос · мышь: камера';
     setTimeout(() => { $('#hint').hidden = true; }, 12000);
     show(null);
+    if (!extra.photo && extra.relief && !extra.relief.flat) $('#credit').textContent = '© OpenStreetMap · USGS';
+    if (extra.photo) $('#credit').textContent = '© OpenStreetMap · Powered by Esri · USGS';
     window.__game = game;
     game.toast('Подойдите к машине и сядьте за руль. Машины отмечены на карте красным.', 6);
   } catch (e) {

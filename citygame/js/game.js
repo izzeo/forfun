@@ -7,10 +7,10 @@ import { buildCity, People, Cars, makeStage } from './scene.js';
 const $ = (s) => document.querySelector(s);
 const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
 
-export function startGame(city, input, { heading = null } = {}) {
-  const world = new World(city);
+export function startGame(city, input, { heading = null, relief, far = null, photo = null } = {}) {
+  const world = new World(city, relief), H = (x, z) => world.relief.at(x, z);
   const { renderer, scene, camera, light, watch } = makeStage($('#view'));
-  buildCity(city, world, scene);
+  buildCity(city, world, scene, { far, photo });
 
   // the player appears at the real point, or beside the house that stands there
   const me = { ...world.freeSpot(0, 0), yaw: 0, vx: 0, vz: 0, phase: 0, amp: 0, car: null };
@@ -48,7 +48,14 @@ export function startGame(city, input, { heading = null } = {}) {
   if (!cars.length) {   // no roads on the map at all
     for (let d = 5; d < 100 && !cars.length; d += 3) { const p = world.freeSpot(me.x + d, me.z, 2.6); if (canPark(p.x, p.z, 0)) cars.push(newCar(p)); }
   }
-  if (heading === null && cars.length) camYaw = me.yaw = Math.atan2(cars[0].x - me.x, cars[0].z - me.z);   // start facing the car
+  if (heading === null && cars.length) {   // start facing the car, unless a wall is right behind the camera
+    const to = Math.atan2(cars[0].x - me.x, cars[0].z - me.z), y = H(me.x, me.z) + 1.6;
+    let best = -9;
+    for (let i = 0; i < 16; i++) {
+      const a = to + (i * Math.PI) / 8, score = world.sight(me.x, y, me.z, me.x - Math.sin(a) * 6, y + 1, me.z - Math.cos(a) * 6) + 0.3 * Math.cos(a - to);
+      if (score > best + 1e-6) { best = score; camYaw = me.yaw = a; }
+    }
+  }
   const carView = new Cars(Math.max(1, cars.length), scene);
   const people = new People(PEDS + 1, scene);
   const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false }));
@@ -83,7 +90,7 @@ export function startGame(city, input, { heading = null } = {}) {
     // get out through the left door, or through any side that is free
     for (const [a, b] of [[1.6, 0.2], [-1.6, 0.2], [0, 3], [0, -3]]) {
       const p = { x: c.x + Math.cos(c.yaw) * a + Math.sin(c.yaw) * b, z: c.z - Math.sin(c.yaw) * a + Math.cos(c.yaw) * b };
-      if (world.inside(p.x, p.z) || world.sight(c.x, 1, c.z, p.x, 1, p.z) < 1 || world.push({ ...p }, 0.36)) continue;
+      if (world.inside(p.x, p.z) || world.sight(c.x, H(c.x, c.z) + 1, c.z, p.x, H(p.x, p.z) + 1, p.z) < 1 || world.push({ ...p }, 0.36)) continue;
       Object.assign(me, p, { yaw: c.yaw });
       c.vx = c.vz = 0;
       setCar(null);
@@ -181,7 +188,7 @@ export function startGame(city, input, { heading = null } = {}) {
 
   // ---- camera
   const pos = new THREE.Vector3(), look = new THREE.Vector3();
-  let shown = 5, camV = 0;
+  let shown = 5, camV = 0, groundY = H(me.x, me.z);
   function moveCamera(dt) {
     const [lx, ly] = input.takeLook(), c = me.car;
     if (lx || ly) { camYaw -= lx * 0.0055; camPitch = Math.max(-0.12, Math.min(1.25, camPitch + ly * 0.004)); idleLook = 0; } else idleLook += dt;
@@ -193,14 +200,16 @@ export function startGame(city, input, { heading = null } = {}) {
     }
     const want = c ? 7.2 + camV * 0.09 : 4.6;
     camDist += (want - camDist) * Math.min(1, dt * 4);
-    const h = c ? 1.35 : 1.55, cp = Math.cos(camPitch);
+    groundY += (H(me.x, me.z) - groundY) * Math.min(1, dt * 14);
+    const h = groundY + (c ? 1.35 : 1.55), cp = Math.cos(camPitch);
     const ex = me.x - Math.sin(camYaw) * cp * camDist, ez = me.z - Math.cos(camYaw) * cp * camDist;
-    const ey = Math.max(0.4, h + Math.sin(camPitch) * camDist);
+    const ey = Math.max(H(ex, ez) + 0.4, h + Math.sin(camPitch) * camDist);
     const free = Math.max(0.12, world.sight(me.x, h, me.z, ex, ey, ez) - 0.35 / camDist);
     const d = Math.min(1, free) * camDist;
     shown = d < shown ? d : shown + (d - shown) * Math.min(1, dt * 5);   // in at once, back out smoothly
     const t = shown / camDist;
     pos.set(me.x + (ex - me.x) * t, h + (ey - h) * t, me.z + (ez - me.z) * t);
+    pos.y = Math.max(pos.y, H(pos.x, pos.z) + 0.3);
     camera.position.copy(pos);
     camera.lookAt(look.set(me.x, h + (c ? 0.2 : 0.1), me.z));
   }
@@ -208,11 +217,11 @@ export function startGame(city, input, { heading = null } = {}) {
   // ---- frame
   let last = performance.now(), acc = 0, tick = 0;
   function draw() {
-    if (me.car) people.hide(0); else people.set(0, me.x, me.z, me.yaw, me.phase, me.amp);
-    peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, p.z, p.yaw, p.phase, p.down > 0 ? 0.15 : Math.min(0.9, 0.25 + (p.speed || 0) * 0.16), p.fall || 0) : people.hide(i + 1)));
+    if (me.car) people.hide(0); else people.set(0, me.x, H(me.x, me.z), me.z, me.yaw, me.phase, me.amp);
+    peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, H(p.x, p.z), p.z, p.yaw, p.phase, p.down > 0 ? 0.15 : Math.min(0.9, 0.25 + (p.speed || 0) * 0.16), p.fall || 0) : people.hide(i + 1)));
     people.flush();
-    cars.forEach((c, i) => carView.set(i, c)); carView.flush();
-    light(me.x, me.z);
+    cars.forEach((c, i) => carView.set(i, c, world.relief)); carView.flush();
+    light(me.x, H(me.x, me.z), me.z);
     renderer.render(scene, camera);
   }
   function frame(now) {

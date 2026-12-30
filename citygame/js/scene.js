@@ -1,16 +1,18 @@
 // Everything that is drawn: turns the city data into meshes.
 import * as THREE from '../vendor/three.module.min.js';
-import { HALF, inRing } from './osm.js';
+import { HALF, MARGIN, inRing } from './osm.js';
+import { GRID, REACH } from './relief.js';
 
 const C = (h) => new THREE.Color(h);
+const SKY = 0xbfe0ef;
 const COLORS = { grass: 0x86a860, park: 0x7fa956, wood: 0x5f8f48, pitch: 0x5fa562, sand: 0xdcc796, water: 0x3f8fbd, parking: 0x6d7075, paved: 0xb9b2a6 };
 const WALLS = [0xe9ddc7, 0xd9b48f, 0xc98f6b, 0xefe9dd, 0xb8c4c9, 0xd8c9a3, 0xa9685a, 0xc4cbb8, 0xe3c5a8, 0x9fb0bb];
 const ROOFS = [0x8a5a4a, 0x6f7a80, 0x93897a, 0x7c4c42, 0x5e6970];
 
-// Flat layers never touch the depth buffer: they are painted in order, before
-// everything that stands on the ground. No flicker even on phones.
+// Layers of the ground lie exactly on the terrain triangles. They do not write
+// depth and are pulled a little towards the camera, so they never flicker.
 function flat(color, order, extra = {}) {
-  const m = new THREE.MeshLambertMaterial({ color, depthWrite: false, ...extra });
+  const m = new THREE.MeshLambertMaterial({ color, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 - order, ...extra });
   return (geo) => {
     const mesh = new THREE.Mesh(geo, m);
     mesh.renderOrder = order; mesh.receiveShadow = true;
@@ -18,9 +20,24 @@ function flat(color, order, extra = {}) {
   };
 }
 
+// smooth normals taken from the terrain itself, the same for every layer
+function slopes(p, relief) {
+  const n = new Float32Array(p.length), v = new THREE.Vector3(), d = 12;
+  for (let i = 0; i < p.length; i += 3) {
+    if (relief.flat) { n[i + 1] = 1; continue; }
+    const x = p[i], z = p[i + 2];
+    v.set(relief.at(x - d, z) - relief.at(x + d, z), 2 * d, relief.at(x, z - d) - relief.at(x, z + d)).normalize();
+    n[i] = v.x; n[i + 1] = v.y; n[i + 2] = v.z;
+  }
+  return n;
+}
+
 class Flat {
-  constructor() { this.p = []; }
-  tri(a, b, c) { this.p.push(a[0], 0, a[1], b[0], 0, b[1], c[0], 0, c[1]); }
+  constructor(relief) { this.p = []; this.relief = relief; }
+  tri(a, b, c) {
+    const put = (q) => this.p.push(q[0], this.relief.at(q[0], q[1]), q[1]);
+    for (const q of this.relief.drape([a, b, c])) for (let i = 2; i < q.length; i++) { put(q[0]); put(q[i - 1]); put(q[i]); }
+  }
   ribbon(pts, w) {
     const h = w / 2;
     for (let i = 1; i < pts.length; i++) {
@@ -41,8 +58,7 @@ class Flat {
     for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(v, [])) this.tri(r[a], r[b], r[c]);
   }
   geo() {
-    const g = new THREE.BufferGeometry(), n = new Float32Array(this.p.length);
-    for (let i = 1; i < n.length; i += 3) n[i] = 1;
+    const g = new THREE.BufferGeometry(), n = slopes(this.p, this.relief);
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
     return g;
@@ -65,26 +81,27 @@ function windowTexture() {
   return t;
 }
 
-function buildHouses(city, scene) {
+function buildHouses(city, scene, photo) {
   const chunks = new Map(), SIZE = 160;
-  const bag = () => ({ p: [], n: [], c: [], u: [] });
+  const bag = () => ({ p: [], n: [], c: [], u: [] }), span = (HALF + MARGIN) * 2;
   for (const b of city.buildings) {
     const k = `${Math.floor(b.ring[0][0] / SIZE)},${Math.floor(b.ring[0][1] / SIZE)}`;
     if (!chunks.has(k)) chunks.set(k, { wall: bag(), roof: bag() });
     const { wall, roof } = chunks.get(k);
     const seed = Math.abs((b.id * 2654435761) | 0);
     const wc = C(b.color || WALLS[seed % WALLS.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
-    const H = b.height, floors = Math.max(1, Math.round(H / 3.1));
+    const H = b.height, floors = Math.max(1, Math.round(H / 3.1)), Y = b.top, L = b.low - 0.3, under = (L - b.ground) / H;
+    if (photo) rc.set(0xffffff);
     for (const r of [b.ring, ...b.holes]) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], l = Math.hypot(bx - ax, bz - az);
       if (l < 0.01) continue;
       const nx = -(bz - az) / l, nz = (bx - ax) / l;
       // whole windows only; short walls stay blank
-      const u = l < 2.2 ? 0 : Math.max(1, Math.round(l / 3.2)), v = H < 3 ? 0 : floors;
-      const q = [[ax, 0, az, 0, 0], [bx, 0, bz, u, 0], [bx, H, bz, u, v], [ax, 0, az, 0, 0], [bx, H, bz, u, v], [ax, H, az, 0, v]];
+      const u = l < 2.2 ? 0 : Math.max(1, Math.round(l / 3.2)), v = H < 3 ? 0 : floors, v0 = v * under;
+      const q = [[ax, L, az, 0, v0], [bx, L, bz, u, v0], [bx, Y, bz, u, v], [ax, L, az, 0, v0], [bx, Y, bz, u, v], [ax, Y, az, 0, v]];
       for (const [x, y, z, s, t] of q) {
         wall.p.push(x, y, z); wall.n.push(nx, 0, nz); wall.u.push(u ? s : 0.05, v && u ? t : 0.5);
-        const d = y ? 1 : 0.8;       // a little darker near the ground
+        const d = y === Y ? 1 : 0.8;       // a little darker near the ground
         wall.c.push(wc.r * d, wc.g * d, wc.b * d);
       }
     }
@@ -92,11 +109,11 @@ function buildHouses(city, scene) {
     const V = (r) => r.map((p) => new THREE.Vector2(p[0], -p[1]));
     for (const f of THREE.ShapeUtils.triangulateShape(V(b.ring), b.holes.map(V))) for (const i of f) {
       if (!all[i]) continue;
-      roof.p.push(all[i][0], H, all[i][1]); roof.n.push(0, 1, 0); roof.c.push(rc.r, rc.g, rc.b);
+      roof.p.push(all[i][0], Y, all[i][1]); if (photo) roof.u.push(all[i][0] / span + 0.5, 0.5 - all[i][1] / span); roof.n.push(0, 1, 0); roof.c.push(rc.r, rc.g, rc.b);
     }
   }
   const mWall = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture() });
-  const mRoof = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const mRoof = new THREE.MeshLambertMaterial({ vertexColors: true, map: photo });
   for (const { wall, roof } of chunks.values()) for (const [d, m] of [[wall, mWall], [roof, mRoof]]) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(d.p, 3));
@@ -109,18 +126,54 @@ function buildHouses(city, scene) {
   }
 }
 
-function buildGround(city, scene) {
-  const add = (color, order, fill) => { const f = new Flat(); fill(f); if (f.p.length) scene.add(flat(color, order)(f.geo())); };
-  const g = new THREE.PlaneGeometry(4000, 4000).rotateX(-Math.PI / 2);
-  scene.add(flat(0xb7b596, 0)(g));
-  Object.keys(COLORS).forEach((kind, i) => add(COLORS[kind], 1 + i, (f) => {
+function buildTerrain(relief, scene, photo) {
+  const n = (REACH * 2) / GRID, p = [], idx = [];
+  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) p.push(i * GRID - REACH, relief.at(i * GRID - REACH, j * GRID - REACH), j * GRID - REACH);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const o = j * (n + 1) + i; idx.push(o, o + n + 1, o + 1, o + 1, o + n + 1, o + n + 2); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(slopes(p, relief), 3));
+  g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xb7b596 }));
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  if (!photo) return;
+  const f = new Flat(relief), h = HALF + MARGIN, span = h * 2, uv = [];
+  f.tri([-h, -h], [-h, h], [h, -h]); f.tri([h, -h], [-h, h], [h, h]);
+  for (let i = 0; i < f.p.length; i += 3) uv.push(f.p[i] / span + 0.5, 0.5 - f.p[i + 2] / span);
+  const pg = f.geo();
+  pg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  scene.add(flat(0xffffff, 1, { map: photo })(pg));
+}
+
+// real mountains up to 30 km away, paler with distance
+function buildHorizon(far, base, scene, sky) {
+  const A = 180, R = 34, p = [], c = [], idx = [], S = C(sky), col = new THREE.Color();
+  for (let r = 0; r <= R; r++) for (let a = 0; a < A; a++) {
+    const d = 950 * (30000 / 950) ** (r / R), t = (a / A) * Math.PI * 2, x = Math.cos(t) * d, z = Math.sin(t) * d;
+    const h = far(x, z);
+    p.push(x, h - base - (d * d) / 12742000 - (r ? 0 : 60), z);
+    col.set(h > 3300 ? 0xf2f5f7 : h > 2300 ? 0x9b9a8c : 0x93a06f).lerp(S, Math.min(0.86, 0.35 + d / 42000));
+    c.push(col.r, col.g, col.b);
+    if (r < R) { const o = r * A + a, q = r * A + (a + 1) % A; idx.push(o, q, o + A, q, q + A, o + A); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide })));
+}
+
+function buildGround(city, relief, scene, photo) {
+  const add = (color, order, fill) => { const f = new Flat(relief); fill(f); if (f.p.length) scene.add(flat(color, order)(f.geo())); };
+  if (!photo) Object.keys(COLORS).forEach((kind, i) => add(COLORS[kind], 1 + i, (f) => {
     for (const a of city.areas) if (a.kind === kind) a.line ? f.ribbon(a.line, a.width) : f.ring(a.ring);
   }));
   const foot = city.roads.filter((r) => !r.drive), drive = city.roads.filter((r) => r.drive);
   const small = (r) => /service|track/.test(r.kind);
-  add(0xc9c3b6, 20, (f) => foot.forEach((r) => f.ribbon(r.pts, r.width)));
-  add(0xc2bdb2, 21, (f) => drive.forEach((r) => small(r) || f.ribbon(r.pts, r.width + 4.2)));
-  add(0x7b7d80, 22, (f) => drive.forEach((r) => small(r) && f.ribbon(r.pts, r.width)));
+  if (!photo) add(0xc9c3b6, 20, (f) => foot.forEach((r) => f.ribbon(r.pts, r.width)));
+  if (!photo) add(0xc2bdb2, 21, (f) => drive.forEach((r) => small(r) || f.ribbon(r.pts, r.width + 4.2)));
+  if (!photo) add(0x7b7d80, 22, (f) => drive.forEach((r) => small(r) && f.ribbon(r.pts, r.width)));
   add(0x55585d, 23, (f) => drive.forEach((r) => small(r) || f.ribbon(r.pts, r.width)));
   add(0xf1eee2, 24, (f) => drive.forEach((r) => {
     if (small(r) || r.width < 6.5) return;
@@ -135,10 +188,19 @@ function buildGround(city, scene) {
     }
   }));
   // the border of the district
-  const fence = new THREE.Mesh(new THREE.BoxGeometry(HALF * 2, 5, HALF * 2),
+  const line = [], q = [];
+  for (const [ax, az, bx, bz] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]]) {
+    for (let i = 0; i < 50; i++) line.push([(ax + ((bx - ax) * i) / 50) * HALF, (az + ((bz - az) * i) / 50) * HALF]);
+  }
+  line.forEach((a, i) => {
+    const b = line[(i + 1) % line.length], ha = relief.at(...a), hb = relief.at(...b);
+    q.push(a[0], ha - 1, a[1], b[0], hb - 1, b[1], b[0], hb + 5, b[1], a[0], ha - 1, a[1], b[0], hb + 5, b[1], a[0], ha + 5, a[1]);
+  });
+  const fg = new THREE.BufferGeometry();
+  fg.setAttribute('position', new THREE.Float32BufferAttribute(q, 3));
+  const fence = new THREE.Mesh(fg,
     new THREE.MeshBasicMaterial({ color: 0xff7a3d, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }));
-  fence.geometry.setIndex([...fence.geometry.index.array].filter((_, i) => i < 12 || i >= 24));
-  fence.position.y = 2.5; fence.renderOrder = 40;
+  fence.renderOrder = 40;
   scene.add(fence);
 }
 
@@ -165,7 +227,7 @@ function buildTrees(city, world, scene) {
   const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.7, 1).translate(0, 3.6, 0), new THREE.MeshLambertMaterial({ flatShading: true }), list.length);
   const o = new THREE.Object3D(), c = new THREE.Color();
   list.forEach(([x, z], i) => {
-    o.position.set(x, 0, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.8 + rnd() * 0.8); o.updateMatrix();
+    o.position.set(x, world.relief.at(x, z), z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.8 + rnd() * 0.8); o.updateMatrix();
     trunk.setMatrixAt(i, o.matrix); crown.setMatrixAt(i, o.matrix);
     crown.setColorAt(i, c.setHSL(0.25 + rnd() * 0.08, 0.4, 0.3 + rnd() * 0.1));
   });
@@ -173,9 +235,13 @@ function buildTrees(city, world, scene) {
   scene.add(trunk, crown);
 }
 
-export function buildCity(city, world, scene) {
-  buildGround(city, scene);
-  buildHouses(city, scene);
+export function buildCity(city, world, scene, { far = null, photo = null } = {}) {
+  let map = null;
+  if (photo) { map = new THREE.CanvasTexture(photo); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
+  buildTerrain(world.relief, scene, map);
+  if (far) buildHorizon(far, world.relief.base, scene, SKY);
+  buildGround(city, world.relief, scene, map);
+  buildHouses(city, scene, map);
   buildTrees(city, world, scene);
 }
 
@@ -213,8 +279,8 @@ export class People {
     this.zero = new THREE.Matrix4().makeScale(0, 0, 0);
   }
   // fall: 0 standing .. 1 lying on the ground
-  set(i, x, z, yaw, phase, amp, fall = 0) {
-    this.base.compose(this.v.set(x, fall * 0.18, z), this.q.setFromEuler(this.e.set(-fall * 1.5, yaw, 0, 'YXZ')), this.one);
+  set(i, x, y, z, yaw, phase, amp, fall = 0) {
+    this.base.compose(this.v.set(x, y + fall * 0.18, z), this.q.setFromEuler(this.e.set(-fall * 1.5, yaw, 0, 'YXZ')), this.one);
     for (const p of this.parts) {
       this.joint.makeRotationX(Math.sin(phase) * amp * p.swing).setPosition(p.x, p.y + Math.abs(Math.cos(phase)) * amp * 0.05, 0);
       p.mesh.setMatrixAt(i, this.joint.premultiply(this.base));
@@ -253,8 +319,12 @@ export class Cars {
     this.rim = make(new THREE.CylinderGeometry(0.19, 0.19, 0.26, 5).rotateZ(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0xc9ced3, flatShading: true }), n * 4);
     this.m = new THREE.Matrix4(); this.w = new THREE.Matrix4(); this.e = new THREE.Euler();
   }
-  set(i, c) {
-    this.m.makeRotationY(c.yaw).setPosition(c.x, 0, c.z);
+  set(i, c, relief) {
+    // stand on the slope: heights under the bumpers and under the doors
+    const sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), at = (f, l) => relief.at(c.x + sn * f + cs * l, c.z + cs * f - sn * l);
+    const f = at(1.35, 0), b = at(-1.35, 0);
+    this.e.set(Math.atan2(b - f, 2.7), c.yaw, Math.atan2(at(0, 0.8) - at(0, -0.8), 1.6), 'YXZ');
+    this.m.makeRotationFromEuler(this.e).setPosition(c.x, (f + b) / 2, c.z);
     for (const p of this.whole) p.setMatrixAt(i, this.m);
     let k = i * 4;
     for (const z of [1.33, -1.33]) for (const x of [0.8, -0.8]) {
@@ -270,10 +340,10 @@ export function makeStage(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  const scene = new THREE.Scene(), sky = 0xbfe0ef;
+  const scene = new THREE.Scene(), sky = SKY;
   scene.background = C(sky);
-  scene.fog = new THREE.Fog(sky, 180, 620);
-  const camera = new THREE.PerspectiveCamera(62, 1, 0.3, 900);
+  scene.fog = new THREE.Fog(sky, 220, 2200);
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.3, 34000);
   scene.add(new THREE.HemisphereLight(0xe6f3ff, 0xa39a80, 1.7));
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.3);
   sun.castShadow = true;
@@ -289,9 +359,9 @@ export function makeStage(canvas) {
   };
   window.addEventListener('resize', resize); resize();
   // the shadow window follows the player in whole steps, otherwise shadow edges crawl
-  const light = (x, z) => {
-    x = Math.round(x / 4) * 4; z = Math.round(z / 4) * 4;
-    sun.target.position.set(x, 0, z); sun.position.set(x + 110, 190, z + 80);
+  const light = (x, y, z) => {
+    x = Math.round(x / 4) * 4; z = Math.round(z / 4) * 4; y = Math.round(y / 4) * 4;
+    sun.target.position.set(x, y, z); sun.position.set(x + 110, y + 190, z + 80);
   };
   let slow = 0;
   const watch = (dt) => {        // drop the resolution when the phone cannot keep up

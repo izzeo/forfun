@@ -2,8 +2,8 @@
 // into plain game data in metres. x grows to the east, z grows to the south.
 
 export const HALF = 500;          // the playable square is 1 x 1 km
-const MARGIN = 60;                // a little scenery behind the border
-const M_LAT = 110540, M_LON = 111320;
+export const MARGIN = 60;                // a little scenery behind the border
+export const M_LAT = 110540, M_LON = 111320;
 const LEVEL = 3.1;
 
 const SERVERS = [
