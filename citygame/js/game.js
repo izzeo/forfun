@@ -48,6 +48,7 @@ export function startGame(city, input, { heading = null } = {}) {
   if (!cars.length) {   // no roads on the map at all
     for (let d = 5; d < 100 && !cars.length; d += 3) { const p = world.freeSpot(me.x + d, me.z, 2.6); if (canPark(p.x, p.z, 0)) cars.push(newCar(p)); }
   }
+  if (heading === null && cars.length) camYaw = me.yaw = Math.atan2(cars[0].x - me.x, cars[0].z - me.z);   // start facing the car
   const carView = new Cars(Math.max(1, cars.length), scene);
   const people = new People(PEDS + 1, scene);
   const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false }));

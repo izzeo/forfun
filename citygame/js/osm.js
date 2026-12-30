@@ -8,8 +8,9 @@ const LEVEL = 3.1;
 
 const SERVERS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
 
 export const projector = (lat0, lon0) => {
@@ -27,18 +28,36 @@ export function buildQuery(lat, lon, half = HALF + MARGIN) {
     'way[amenity=parking];node[natural=tree];);out geom;';
 }
 
-async function ask(url, body, ms) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ms);
-  try {
-    const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal: ctl.signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const json = await r.json();
-    // Overpass reports its own timeouts inside a successful answer
-    if (/error/i.test(json.remark || '')) throw new Error(json.remark);
-    if (!Array.isArray(json.elements)) throw new Error('bad answer');
-    return json;
-  } finally { clearTimeout(timer); }
+async function ask(url, body, signal) {
+  const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: body }), signal });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const json = await r.json();
+  // Overpass reports its own timeouts inside a successful answer
+  if (/error/i.test(json.remark || '')) throw new Error(json.remark);
+  if (!Array.isArray(json.elements)) throw new Error('bad answer');
+  return json;
+}
+
+// The free servers are often busy. Ask one; when it fails or stays silent for
+// `patience` ms, ask the next as well. The first good answer wins.
+export function askAny(servers, query, { patience = 5000, limit = 45000, onTry = () => {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const ctl = new AbortController();
+    let next = 0, failed = 0, timer = null, done = false;
+    const finish = (fn, v) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(end); fn(v); ctl.abort(); };
+    const end = setTimeout(() => finish(reject, new Error('timeout')), limit);
+    const start = () => {
+      clearTimeout(timer);
+      if (done || next >= servers.length) return;
+      const url = servers[next++];
+      onTry(next);
+      timer = setTimeout(start, patience);
+      ask(url, query, ctl.signal).then((j) => finish(resolve, j), (e) => {
+        if (++failed === servers.length) finish(reject, e); else if (failed === next) start();
+      });
+    };
+    start();
+  });
 }
 
 export async function fetchArea(lat, lon, onTry = () => {}) {
@@ -50,16 +69,9 @@ export async function fetchArea(lat, lon, onTry = () => {}) {
     const hit = await store.match(key);
     if (hit) return await hit.json();
   } catch { /* private mode or plain http: play without the cache */ }
-  let last;
-  for (let i = 0; i < SERVERS.length; i++) {
-    onTry(i + 1, SERVERS.length);
-    try {
-      const json = await ask(SERVERS[i], query, 28000);
-      try { await store?.put(key, new Response(JSON.stringify(json))); } catch { /* storage is full */ }
-      return json;
-    } catch (e) { last = e; }
-  }
-  throw last;
+  const json = await askAny(SERVERS, query, { onTry });
+  try { await store?.put(key, new Response(JSON.stringify(json))); } catch { /* storage is full */ }
+  return json;
 }
 
 // ------------------------------------------------------------------ geometry

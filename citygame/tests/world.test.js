@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, HALF } from '../js/osm.js';
+import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, askAny, HALF } from '../js/osm.js';
 import { World, stepCar, carSpeed, placePed, stepPed, collideCars } from '../js/world.js';
 import { demoArea } from '../js/demo.js';
 
@@ -106,4 +106,18 @@ test('passers-by walk, stay out of buildings and dodge cars', () => {
   placePed(p, w, me, 0, 400);
   stepPed(p, 1 / 30, w, [{ x: p.x + 0.3, z: p.z - 8, vx: 0, vz: 15 }]);
   assert.ok(p.scared > 0);
+});
+
+test('busy, silent and broken map servers are skipped', async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+    asked.push(url);
+    if (url === 'busy') return Promise.resolve({ ok: false, status: 504 });
+    if (url === 'silent') return new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('aborted'))));
+    if (url === 'partial') return Promise.resolve({ ok: true, json: async () => ({ remark: 'runtime error: timed out', elements: [] }) });
+    return Promise.resolve({ ok: true, json: async () => ({ elements: [1] }) });
+  });
+  assert.deepEqual((await askAny(['busy', 'silent', 'partial', 'good'], 'q', { patience: 20 })).elements, [1]);
+  assert.deepEqual(asked, ['busy', 'silent', 'partial', 'good']);
+  await assert.rejects(askAny(['busy', 'partial'], 'q', { patience: 20 }));
 });

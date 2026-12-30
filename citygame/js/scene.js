@@ -73,7 +73,7 @@ function buildHouses(city, scene) {
     if (!chunks.has(k)) chunks.set(k, { wall: bag(), roof: bag() });
     const { wall, roof } = chunks.get(k);
     const seed = Math.abs((b.id * 2654435761) | 0);
-    const wc = C(b.color || WALLS[seed % WALLS.length]), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
+    const wc = C(b.color || WALLS[seed % WALLS.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
     const H = b.height, floors = Math.max(1, Math.round(H / 3.1));
     for (const r of [b.ring, ...b.holes]) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], l = Math.hypot(bx - ax, bz - az);
