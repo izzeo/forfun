@@ -409,52 +409,8 @@ export function buildCity(city, world, scene, { far = null, photo = null, sat = 
   scene.userData.trees = buildTrees(city, world, scene, sat?.trees);
 }
 
-// ------------------------------------------------------------------ people
-const SKIN = [0xf0c8a0, 0xd9a577, 0xb67b50, 0x8a5a3a], CLOTH = [0xd1495b, 0x2e6f95, 0xedae49, 0x3c6e47, 0x7a5195, 0xf4f1de, 0x33415c, 0xe07a5f];
-const TROUSERS = [0x2b2d42, 0x4a4e69, 0x5c4b3a, 0x1f3a5f], HAIR = [0x2a1d14, 0x4b3221, 0x111111, 0x8a6a42];
-const box = (w, h, d, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(0, y, z);
-
-export class People {
-  constructor(n, scene) {
-    // name: geometry, joint [x, y], how far it swings
-    const parts = {
-      torso: [new THREE.CapsuleGeometry(0.2, 0.34, 3, 8).scale(1.15, 1, 0.75), 0, 1.13, 0],
-      head: [new THREE.SphereGeometry(0.135, 10, 8).scale(1, 1.15, 1), 0, 1.62, 0],
-      hair: [new THREE.SphereGeometry(0.147, 12, 6, 0, 6.3, 0, 1.75).scale(1, 1.1, 1).translate(0, 0.025, -0.028), 0, 1.62, 0],
-      legL: [box(0.16, 0.82, 0.18, -0.41), 0.105, 0.84, 1], legR: [box(0.16, 0.82, 0.18, -0.41), -0.105, 0.84, -1],
-      shoeL: [box(0.15, 0.1, 0.27, -0.8, 0.05), 0.105, 0.84, 1], shoeR: [box(0.15, 0.1, 0.27, -0.8, 0.05), -0.105, 0.84, -1],
-      armL: [box(0.11, 0.6, 0.13, -0.27), 0.262, 1.39, -0.9], armR: [box(0.11, 0.6, 0.13, -0.27), -0.262, 1.39, 0.9],
-    };
-    const pick = (l) => C(l[Math.floor(Math.random() * l.length)]);
-    const looks = Array.from({ length: n }, () => {
-      const top = pick(CLOTH), leg = pick(TROUSERS);
-      return { torso: top, armL: top, armR: top, legL: leg, legR: leg, head: pick(SKIN), hair: pick(HAIR), shoeL: C(0x222222), shoeR: C(0x222222) };
-    });
-    Object.assign(looks[0], { torso: C(0xff7a3d), armL: C(0xff7a3d), armR: C(0xff7a3d), legL: C(0x1f3a5f), legR: C(0x1f3a5f), shoeL: C(0xffffff), shoeR: C(0xffffff) });
-    this.parts = Object.entries(parts).map(([name, [geo, x, y, swing]]) => {
-      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial(), n);
-      mesh.frustumCulled = false; mesh.castShadow = !/hair|shoe/.test(name);
-      looks.forEach((l, i) => mesh.setColorAt(i, l[name]));
-      scene.add(mesh);
-      return { mesh, x, y, swing };
-    });
-    this.base = new THREE.Matrix4(); this.joint = new THREE.Matrix4(); this.e = new THREE.Euler();
-    this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
-    this.zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  }
-  // fall: 0 standing .. 1 lying on the ground
-  set(i, x, y, z, yaw, phase, amp, fall = 0) {
-    this.base.compose(this.v.set(x, y + fall * 0.18, z), this.q.setFromEuler(this.e.set(-fall * 1.5, yaw, 0, 'YXZ')), this.one);
-    for (const p of this.parts) {
-      this.joint.makeRotationX(Math.sin(phase) * amp * p.swing).setPosition(p.x, p.y + Math.abs(Math.cos(phase)) * amp * 0.05, 0);
-      p.mesh.setMatrixAt(i, this.joint.premultiply(this.base));
-    }
-  }
-  hide(i) { for (const p of this.parts) p.mesh.setMatrixAt(i, this.zero); }
-  flush() { for (const p of this.parts) p.mesh.instanceMatrix.needsUpdate = true; }
-}
-
 // ------------------------------------------------------------------ cars
+const box = (w, h, d, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(0, y, z);
 const PAINT = [0xd62828, 0xf4f4f2, 0x1d3557, 0x2a9d8f, 0xf2b705, 0x30343b, 0xa8b0b8, 0x7b2cbf];
 const merge = (list) => {
   const g = new THREE.BufferGeometry(), flatList = list.map((q) => (q.index ? q.toNonIndexed() : q));

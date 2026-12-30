@@ -3,7 +3,8 @@ import * as THREE from '../vendor/three.module.min.js';
 import { HALF } from './osm.js';
 import { World, stepCar, carSpeed, collideCars, placePed, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
 import { sunAt, TIMES } from './light.js';
-import { buildCity, People, Cars, makeStage } from './scene.js';
+import { People } from './people.js';
+import { buildCity, Cars, makeStage } from './scene.js';
 
 const $ = (s) => document.querySelector(s);
 const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
@@ -64,7 +65,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     }
   }
   const carView = new Cars(Math.max(1, cars.length), scene);
-  const people = new People(PEDS + 1, scene);
+  const people = new People(PEDS + 1, scene, city);
   const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false }));
   peds.forEach((p) => placePed(p, world, me, 6, 150));
 
@@ -162,7 +163,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       }
       world.push(me, 0.36);
       const sp = Math.hypot(me.vx, me.vz);
-      me.phase += dt * (2.5 + sp * 1.5); me.amp = Math.min(1, sp / 5);
+      me.phase += dt * (2.5 + sp * 1.5); me.amp += ((sp > 0.2 ? Math.min(0.92, 0.25 + sp * 0.13) : 0) - me.amp) * Math.min(1, dt * 10);
     }
     for (const c of cars) if (c !== me.car && (c.vx || c.vz)) {
       stepCar(c, { gas: 0, steer: 0, hand: false }, dt, world);
@@ -188,6 +189,8 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
         if (c === me.car) navigator.vibrate?.(40);
       }
       p.phase += dt * (2.5 + (p.speed || 0) * 1.7);
+      const sp = p.speed || 0;
+      p.amp = (p.amp || 0) + ((p.down > 0 ? 0.12 : sp > 0.15 ? Math.min(0.9, 0.24 + sp * 0.16) : 0) - (p.amp || 0)) * Math.min(1, dt * 8);
       const lying = p.down > 0.8 ? 1 : 0;
       p.fall = (p.fall || 0) + (lying - (p.fall || 0)) * Math.min(1, dt * 7);
     }
@@ -225,7 +228,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   let last = performance.now(), acc = 0, tick = 0;
   function draw(dt = 0) {
     if (me.car) people.hide(0); else people.set(0, me.x, H(me.x, me.z), me.z, me.yaw, me.phase, me.amp);
-    peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, H(p.x, p.z), p.z, p.yaw, p.phase, p.down > 0 ? 0.15 : Math.min(0.9, 0.25 + (p.speed || 0) * 0.16), p.fall || 0) : people.hide(i + 1)));
+    peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, H(p.x, p.z), p.z, p.yaw, p.phase, p.amp || 0, p.fall || 0) : people.hide(i + 1)));
     people.flush();
     cars.forEach((c, i) => carView.set(i, c, world.relief)); carView.flush();
     light(me.x, H(me.x, me.z), me.z, me.car, dt);
@@ -255,6 +258,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null);
-  const state = { me, cars, peds, world, city, renderer, camera, toast, setTime, quality };
+  const state = { me, cars, peds, people, world, city, renderer, camera, toast, setTime, quality };
   return state;
 }

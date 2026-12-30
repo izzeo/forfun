@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, askAny, HALF } from '../js/osm.js';
 import { World, stepCar, carSpeed, placePed, stepPed, collideCars } from '../js/world.js';
 import { demoArea } from '../js/demo.js';
+import { gait, LEG } from '../js/gait.js';
 import { sunAt, moodAt, Quality } from '../js/light.js';
 import { utm, mgrs, gbaFile, mergeHouses, plantTrees, openCog } from '../js/sat.js';
 import { Relief, decodePng } from '../js/relief.js';
@@ -232,4 +233,14 @@ test('quality drops for a slow phone and returns under a 30 fps cap', () => {
   assert.equal(run((l) => [0.036, 0.028, 0.017, 0.012][l], 40), 2);
   assert.equal(run(() => 1 / 30, 60), 0, 'low power mode keeps the full picture');
   assert.equal(run(() => 0.06, 60), 3);
+});
+
+// ------------------------------------------------------------------ walking
+test('a walking person keeps a foot on the ground', () => {
+  for (const amp of [0, 0.25, 0.45, 0.9]) for (let p = 0; p < 6.3; p += 0.1) {
+    const g = gait(p, amp), low = (k) => g.y - LEG.thigh * Math.cos(k.thigh) - LEG.shin * Math.cos(k.thigh + k.knee) - LEG.sole;
+    const m = Math.min(low(g.L), low(g.R));
+    assert.ok(m > -1e-9 && m < (amp > 0.5 ? 0.06 : 1e-9), `amp ${amp} phase ${p}: ${m}`);
+    assert.ok(g.L.knee > 0 && g.R.knee > 0 && g.elbowL < 0 && g.elbowR < 0, 'joints bend the right way');
+  }
 });
