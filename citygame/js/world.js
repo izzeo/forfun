@@ -204,6 +204,45 @@ export function collideCars(cars) {
 
 // ------------------------------------------------------------------ passers-by
 export const PED_R = 0.35;
+const HALF_W = 0.95, HALF_L = 2.1;       // the body of a car seen from above
+const local = (c, x, z) => { const s = Math.sin(c.yaw), k = Math.cos(c.yaw), dx = x - c.x, dz = z - c.z; return [dx * k - dz * s, dx * s + dz * k]; };
+const back = (c, u, v) => { const s = Math.sin(c.yaw), k = Math.cos(c.yaw); return [c.x + u * k + v * s, c.z - u * s + v * k]; };
+
+// moves a person out of the body of a car; true when it was needed
+export function pushFromCar(p, c, r = PED_R) {
+  if (Math.abs(p.x - c.x) > 4 || Math.abs(p.z - c.z) > 4) return false;
+  const [u, v] = local(c, p.x, p.z), W = HALF_W + r, L = HALF_L + r, a = W - Math.abs(u), b = L - Math.abs(v);
+  if (a <= 0 || b <= 0) return false;
+  [p.x, p.z] = a < b ? back(c, W * (u < 0 ? -1 : 1), v) : back(c, u, L * (v < 0 ? -1 : 1));
+  return true;
+}
+// does the straight way from a to b (in the axes of the car) cross its body?
+function crosses(a, b, W, L) {
+  let t0 = 0, t1 = 1;
+  for (const [s, d, h] of [[a[0], b[0] - a[0], W], [a[1], b[1] - a[1], L]]) {
+    if (Math.abs(d) < 1e-9) { if (Math.abs(s) >= h) return false; continue; }
+    const p = (-h - s) / d, q = (h - s) / d; t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q));
+  }
+  return t0 < t1;
+}
+// where to walk to get round a car that stands in the way: the corner with the shortest detour
+function around(p, x, z, cars, world) {
+  for (const c of cars) {
+    if (Math.abs(p.x - c.x) > 7 || Math.abs(p.z - c.z) > 7) continue;
+    const a = local(c, p.x, p.z), b = local(c, x, z), W = HALF_W + PED_R - 0.01, L = HALF_L + PED_R - 0.01;
+    if (!crosses(a, b, W, L)) continue;
+    let best = null, least = 1e9;
+    const far = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]), corners = [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([i, j]) => [i * (W + 0.2), j * (L + 0.2)]);
+    for (const k of corners) {
+      const d = far(k, a), rest = crosses(k, b, W, L) ? Math.min(...corners.map((m) => (m === k || crosses(k, m, W, L) ? 1e3 : far(k, m) + far(m, b)))) : far(k, b);
+      if (d < 0.1 || crosses(a, k, W, L)) continue;
+      const at = back(c, ...k), way = d + rest + (world.inside(...at) ? 50 : 0);
+      if (way < least) { least = way; best = at; }
+    }
+    if (best) return best;
+  }
+  return [x, z];
+}
 const pick = (l) => l[Math.floor(Math.random() * l.length)];
 
 export function placePed(p, world, me, minD, maxD) {
@@ -232,11 +271,13 @@ function lane(p) {
   return [-dz * w * p.side, dx * w * p.side];
 }
 
-export function stepPed(p, dt, world, threats) {
+// threats: cars on the move, people jump aside; cars: everything they cannot walk through
+export function stepPed(p, dt, world, threats, cars = []) {
   if (p.down > 0) {
     p.down -= dt;
     p.x += p.vx * dt; p.z += p.vz * dt;
     const k = Math.exp(-2.5 * dt); p.vx *= k; p.vz *= k;
+    for (const c of cars) if (!threats.includes(c)) pushFromCar(p, c);
     world.push(p, PED_R);
     if (p.down <= 0) p.scared = 6;
     return;
@@ -265,11 +306,14 @@ export function stepPed(p, dt, world, threats) {
       return;
     }
     dx /= d; dz /= d;
+    const [gx, gz] = around(p, p.x + dx * d, p.z + dz * d, cars, world), g = Math.hypot(gx - p.x, gz - p.z);
+    if (g > 1e-3) { dx = (gx - p.x) / g; dz = (gz - p.z) / g; }
     if (p.scared > 0) speed = 3.4;
   }
   p.yaw = turnTo(p.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
   const x0 = p.x, z0 = p.z;
   p.x += dx * speed * dt; p.z += dz * speed * dt;
+  for (const c of cars) if (!threats.includes(c)) pushFromCar(p, c);      // a fast car knocks down instead, see game.js
   world.push(p, PED_R);
   p.speed = Math.hypot(p.x - x0, p.z - z0) / dt;
   p.stuck = p.speed < speed * 0.3 ? p.stuck + dt : 0;

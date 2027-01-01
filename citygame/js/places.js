@@ -53,7 +53,7 @@ export function placeOf(t) {
   if (!g) return null;
   const tidy = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const local = tidy(t.name || t.brand || t['name:ru']), ru = tidy(t['name:ru']);
-  return { group: g[0], label: g[1], local, name: ru || local, faith: g[0] === 'worship' ? t.religion || (t.building === 'mosque' ? 'muslim' : /church|cathedral|chapel/.test(t.building || '') ? 'christian' : '') : undefined };
+  return { group: g[0], label: g[1], local, name: ru || local, rite: g[0] === 'worship' && (/orthodox/.test(t.denomination || '') || (!t.denomination && /[а-яё]/i.test(local))) ? 'orthodox' : undefined, faith: g[0] === 'worship' ? t.religion || (t.building === 'mosque' ? 'muslim' : /church|cathedral|chapel/.test(t.building || '') ? 'christian' : '') : undefined };
 }
 
 // Part of the download that brings the places; houses come with their own tags.
@@ -93,7 +93,7 @@ export function settle(city, world) {
     if (Math.abs(p.x) > M || Math.abs(p.z) > M || seen.has(key)) continue;
     seen.add(key);
     if (b && (p.house || p.ring || Math.abs(area(b.ring)) < 500)) b.use ??= p.group;
-    if (b && p.faith) b.faith = p.faith;
+    if (b && p.faith) { b.faith = p.faith; b.rite = p.rite; }
     list.push({ ...p, b });
   }
   // "School" beside "School No. 1" in the same house says nothing new

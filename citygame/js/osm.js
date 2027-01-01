@@ -184,6 +184,10 @@ export function buildingHeight(t, id) {
   const h = num(t.height);
   if (h > 1.5) return Math.min(h, 400);
   const lv = num(t['building:levels']);
+  if (/^(church|cathedral|chapel|mosque|temple)$/.test(t.building) || t.amenity === 'place_of_worship') {      // high halls, not floors of flats
+    const least = { chapel: 6, cathedral: 15, mosque: 8 }[t.building] || 10;
+    return Math.min(60, Math.max(least, lv > 0 ? lv * 5 + 2 : 0));
+  }
   if (lv > 0) return Math.min(lv, 120) * LEVEL + 0.8;
   const r = (id * 7919) % 97 / 97;   // not on the map: a stable guess from the kind of building
   const kind = t.building;

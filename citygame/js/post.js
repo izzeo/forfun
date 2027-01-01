@@ -47,9 +47,9 @@ export class Camera2 {
       void main() {
         vec4 c = texture2D(tCol, uv0); float d = texture2D(tDepth, uv0).r;
         if (d >= 1.0) { gl_FragColor = c; return; }
-        vec3 p = at(uv0, d), v = p - uEye; float far = length(v); v /= far;
+        vec3 p = at(uv0, d), v = p - uEye; float far = length(v); v /= far; float thick = far * far / (far + 70.0);      // what is near stays clear
         if (uAO > 0.0) { float a = 0.0; for (int i = 0; i < 4; i++) a += texture2D(tAO, uv0 + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * uTexel * 2.0).r; c.rgb *= mix(1.0, a * 0.25, uAO); }
-        float b = 0.055, dy = p.y - uEye.y, h0 = exp(-b * max(0.0, uEye.y - uBase)), f = uMist * h0 * far * (abs(dy) < 0.5 ? 1.0 - 0.5 * b * dy : (1.0 - exp(-b * dy)) / (b * dy));
+        float b = 0.055, dy = p.y - uEye.y, h0 = exp(-b * max(0.0, uEye.y - uBase)), f = uMist * h0 * thick * (abs(dy) < 0.5 ? 1.0 - 0.5 * b * dy : (1.0 - exp(-b * dy)) / (b * dy));
         float s = max(dot(v, uSunDir), 0.0);
         c.rgb = mix(c.rgb, uHorL * 0.85 + uSunCol * (0.7 * pow(s, 5.0) + 0.5 * pow(s, 40.0)), min(0.72, 1.0 - exp(-max(0.0, f))));
         gl_FragColor = c;
@@ -85,7 +85,7 @@ export class Camera2 {
           }
         }
         c.rgb += texture2D(tB1, uv0).rgb * 0.35 + texture2D(tB2, uv0).rgb * 0.3 + texture2D(tB3, uv0).rgb * 0.3;
-        if (uRays > 0.0) c.rgb += uSunCol * texture2D(tRays, uv0).r * uRays;
+        if (uRays > 0.0) { float d = length(at(uv0, texture2D(tDepth, uv0).r) - uEye); c.rgb += uSunCol * texture2D(tRays, uv0).r * uRays * mix(0.12, 1.0, smoothstep(6.0, 140.0, d)); }      // shafts hang in the air between, not on what is near
         vec2 e = uv0 - 0.5; c.rgb *= 1.0 - 0.55 * dot(e, e);
         c.rgb = film(c.rgb); c.rgb = mix(1.055 * pow(c.rgb, vec3(0.41667)) - 0.055, c.rgb * 12.92, step(c.rgb, vec3(0.0031308)));
         gl_FragColor = vec4(c.rgb + (dither(gl_FragCoord.xy) - 0.5) / 200.0, 1.0);

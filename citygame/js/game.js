@@ -190,7 +190,11 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     for (const p of peds) {
       const d = p.alive ? Math.hypot(p.x - me.x, p.z - me.z) : 1e9;
       if (d > 190) { placePed(p, world, me, 60, 150); continue; }
-      stepPed(p, dt, world, moving);
+      stepPed(p, dt, world, moving, cars);
+      if (!me.car && p.down <= 0) {      // nor through the player
+        const dx = p.x - me.x, dz = p.z - me.z, l = Math.hypot(dx, dz);
+        if (l < 0.6 && l > 1e-6) { p.x = me.x + (dx / l) * 0.6; p.z = me.z + (dz / l) * 0.6; world.push(p, 0.35); }
+      }
       if (p.down <= 0) for (const c of moving) {
         const s = { ax: c.x - Math.sin(c.yaw) * 1.3, az: c.z - Math.cos(c.yaw) * 1.3, bx: c.x + Math.sin(c.yaw) * 1.3, bz: c.z + Math.cos(c.yaw) * 1.3 };
         const [x, z] = closest(s, p.x, p.z);

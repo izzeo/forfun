@@ -248,9 +248,11 @@ test('a walking person keeps a foot on the ground', () => {
 
 // ------------------------------------------------------------------ places
 test('places are read from map tags', () => {
-  assert.deepEqual(placeOf({ amenity: 'cafe', name: 'Қаҳвахона', 'name:ru': 'Кофейня' }), { group: 'food', label: 'Кафе', local: 'Қаҳвахона', name: 'Кофейня', faith: undefined });
+  assert.deepEqual(placeOf({ amenity: 'cafe', name: 'Қаҳвахона', 'name:ru': 'Кофейня' }), { group: 'food', label: 'Кафе', local: 'Қаҳвахона', name: 'Кофейня', rite: undefined, faith: undefined });
   assert.equal(placeOf({ building: 'yes', amenity: 'hospital' }).label, 'Больница');
   assert.equal(placeOf({ amenity: 'place_of_worship', religion: 'muslim' }).faith, 'muslim');
+  assert.equal(placeOf({ building: 'cathedral', amenity: 'place_of_worship', religion: 'christian', denomination: 'russian_orthodox' }).rite, 'orthodox');
+  assert.ok(buildingHeight({ building: 'cathedral', 'building:levels': '2' }, 1) >= 15);
   for (const t of [{ amenity: 'bench' }, { amenity: 'constructor' }, { shop: 'vacant', name: 'x' }, { building: 'apartments', name: 'Дом 5' }, { building: 'yes' }, { tourism: 'artwork' }]) assert.equal(placeOf(t), null, JSON.stringify(t));
 });
 
@@ -266,4 +268,23 @@ test('every sign gets its own stretch of a street wall', () => {
   for (const p of on) for (const q of on) if (p !== q && p.sign.i === q.sign.i) assert.ok(Math.abs(p.sign.at - q.sign.at) >= (p.sign.w + q.sign.w) / 2, 'signs overlap');
   assert.ok(on.filter((p) => p.z > 12).length >= 3, 'the street side is filled first');
   assert.equal(slot([[1, 9]], 5, 4, 10), null);
+});
+
+test('nobody walks through a standing car', () => {
+  const w = new World(parse(demoArea(0, 0), 0, 0)), e = w.edges.find((q) => q.len > 40 && q.road.drive);
+  const at = (t) => [e.a.x + (e.b.x - e.a.x) * t, e.a.z + (e.b.z - e.a.z) * t], yaw = Math.atan2(e.b.x - e.a.x, e.b.z - e.a.z);
+  const off = e.road.width / 2 + 1.1, dx = Math.sin(yaw), dz = Math.cos(yaw);
+  for (const turn of [0, 0.5, Math.PI / 2, 2.4]) for (const shift of [-0.9, 0, 0.9]) {
+    const [x, z] = at(0.5), side = [-dz * off, dx * off];
+    const car = { x: x + side[0] + dz * shift, z: z + side[1] - dx * shift, yaw: yaw + turn, vx: 0, vz: 0 };
+    const [px, pz] = at(0.5 - 8 / e.len), p = { x: px + side[0], z: pz + side[1], from: e.a, to: e.b, edge: e, side: 1, pace: 1.4, down: 0, scared: 0, stuck: 0, yaw, alive: true };
+    let past = false;
+    for (let i = 0; i < 540 && !past; i++) {
+      stepPed(p, 1 / 30, w, [], [car]);
+      const s = Math.sin(car.yaw), c = Math.cos(car.yaw), u = (p.x - car.x) * c - (p.z - car.z) * s, v = (p.x - car.x) * s + (p.z - car.z) * c;
+      assert.ok(Math.abs(u) > 0.95 || Math.abs(v) > 2.1, `inside the car at step ${i}`);
+      past = (p.x - car.x) * dx + (p.z - car.z) * dz > 4;
+    }
+    assert.ok(past, `stuck behind the car, turn ${turn}, shift ${shift}`);
+  }
 });
