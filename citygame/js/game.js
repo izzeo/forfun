@@ -19,6 +19,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   // the real hour of the place, or the one chosen with the button
   let time = 0;
   const showTime = () => hour(TIMES[time][1] || sunAt(city.lat, city.lon));
+  time = TIMES.findIndex((t) => t[0] === 'Вечер'); $('#time').textContent = 'Вечер';      // low warm sun first, the real hour is one tap away
   showTime(); setInterval(() => time || showTime(), 60000);
   const setTime = (i) => { time = i % TIMES.length; $('#time').textContent = TIMES[time][0]; showTime(); };
   $('#time').onclick = () => setTime(time + 1);
@@ -71,6 +72,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     }
   }
   const carView = new Cars(Math.max(1, cars.length), scene);
+  showTime();
   const people = new People(PEDS + 1, scene, city);
   const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false }));
   peds.forEach((p) => placePed(p, world, me, 6, 150));
@@ -235,13 +237,19 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
 
   // ---- frame
   let last = performance.now(), acc = 0, tick = 0;
+  let lastV = 0;
   function draw(dt = 0) {
     if (me.car) people.hide(0); else people.set(0, me.x, H(me.x, me.z), me.z, me.yaw, me.phase, me.amp);
     peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, H(p.x, p.z), p.z, p.yaw, p.phase, p.amp || 0, p.fall || 0) : people.hide(i + 1)));
     people.flush();
+    // flames: full throttle and every shift of speed upwards
+    const mine = me.car ? cars.indexOf(me.car) : -1, v = me.car ? carSpeed(me.car) : 0;
+    if (mine < 0) carView.fire.visible = false; else if (v > 5 && dt && (v - lastV) / dt > 3.2 && Math.random() < dt * 2.5) carView.burn = 0.3;
+    lastV = v; carView.mine = mine; carView.burn = Math.max(0, carView.burn - dt);
     carView.begin(camera); cars.forEach((c, i) => carView.set(i, c, world.relief)); carView.flush();
     light(me.x, H(me.x, me.z), me.z, me.car, dt);
-    shoot(me.x, H(me.x, me.z), me.z, me.car ? Math.abs(carSpeed(me.car)) : 0);
+    const near = cars.map((c) => [c === me.car ? 0 : Math.hypot(c.x - me.x, c.z - me.z), c]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((q) => q[1]);
+    shoot(me.x, me.z, H, Math.max(Math.abs(v), ...near.map((c) => Math.abs(carSpeed(c)) * 0.8)), near, !!me.car);
   }
   function frame(now) {
     requestAnimationFrame(frame);
@@ -275,6 +283,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null);
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, quality };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality };
   return state;
 }

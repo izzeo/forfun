@@ -1,7 +1,8 @@
 // The camera: the scene is drawn into a picture with real brightness, then
-// reflections, haze, light shafts, glow, motion blur and film tones are added.
-// Alpha of that picture is a note from the materials: below 1 - a wet surface
-// that mirrors with strength 1 - a; 2 - a car, which must stay sharp.
+// ambient shade, haze, light shafts, glow, motion blur and film tones are added.
+// Before that a second camera under the road draws what wet asphalt mirrors.
+// Alpha of that picture is a note from the materials: 2 means a car; cars are
+// blurred by their own movement, so the player's one stays sharp.
 import * as THREE from '../vendor/three.module.min.js';
 import { U } from './look.js';
 
@@ -13,6 +14,8 @@ const POS = `uniform sampler2D tDepth; uniform mat4 uInv; uniform vec3 uEye;
 export class Camera2 {
   constructor(renderer) {
     this.r = renderer;
+    this.cars = Array.from({ length: 6 }, () => ({ at: new THREE.Vector4(), move: new THREE.Vector3() }));      // nearest moving cars: x, y, z, size; step since the last frame
+    this.under = new THREE.PerspectiveCamera(); this.hidden = null; this.flat = new THREE.Vector3(0, 1, 0);
     renderer.toneMapping = THREE.NoToneMapping;       // the film curve is applied at the very end
     this.cam = new THREE.Camera();
     this.tri = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
@@ -38,35 +41,14 @@ export class Camera2 {
         }
         gl_FragColor = vec4(vec3(mix(1.0 - min(0.75, s / 9.0 * 1.9), 1.0, smoothstep(40.0, 70.0, far))), 1.0);
       }`);
-    // ambient shade, mirror of the wet road, haze that lies near the ground
-    this.mix = pass({ tCol: tex(), tAO: tex(), uAO: num(1), uSteps: num(16), uMist: num(0), uBase: num(0), uNear: near }, `${POS}
-      uniform sampler2D tCol, tAO; uniform mat4 uVP; uniform vec2 uTexel, uNear; uniform float uAO, uMist, uBase, uWet; uniform int uSteps; uniform vec3 uHorL, uSunDir, uSunCol;
-      float dist(float d) { float z = d * 2.0 - 1.0; return 2.0 * uNear.x * uNear.y / (uNear.y + uNear.x - z * (uNear.y - uNear.x)); }
+    // ambient shade and haze that lies near the ground
+    this.mix = pass({ tCol: tex(), tAO: tex(), uAO: num(1), uMist: num(0), uBase: num(0), uNear: near }, `${POS}
+      uniform sampler2D tCol, tAO; uniform mat4 uVP; uniform vec2 uTexel, uNear; uniform float uAO, uMist, uBase; uniform vec3 uHorL, uSunDir, uSunCol;
       void main() {
         vec4 c = texture2D(tCol, uv0); float d = texture2D(tDepth, uv0).r;
         if (d >= 1.0) { gl_FragColor = c; return; }
         vec3 p = at(uv0, d), v = p - uEye; float far = length(v); v /= far;
         if (uAO > 0.0) { float a = 0.0; for (int i = 0; i < 4; i++) a += texture2D(tAO, uv0 + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * uTexel * 2.0).r; c.rgb *= mix(1.0, a * 0.25, uAO); }
-        float k = 1.0 - c.a;
-        if (k > 0.02 && uSteps > 0 && far < 140.0) {
-          vec3 r = reflect(v, vec3(0.0, 1.0, 0.0)); float j = dither(gl_FragCoord.xy), t = 0.2 + 0.08 * j, was = 0.0, hit = -1.0;
-          r = normalize(r + (1.0 - min(1.0, k * 2.0)) * 0.03 * vec3(j - 0.5, 0.0, fract(j * 7.0) - 0.5));
-          for (int i = 0; i < 20; i++) {
-            if (i >= uSteps) break;
-            vec4 q = uVP * vec4(p + r * t, 1.0); vec2 s = q.xy / q.w * 0.5 + 0.5;
-            if (q.w < 0.0 || s.x < 0.0 || s.x > 1.0 || s.y > 1.0) break;
-            float over = q.w - dist(texture2D(tDepth, s).r);
-            if (over > 0.0 && over < 0.5 + t * 0.4) { hit = t; break; }
-            was = t; t *= uSteps > 12 ? 1.44 : 1.8;
-          }
-          if (hit > 0.0) {
-            float lo = was, hi = hit;
-            for (int i = 0; i < 4; i++) { float m = (lo + hi) * 0.5; vec4 q = uVP * vec4(p + r * m, 1.0); if (q.w > dist(texture2D(tDepth, q.xy / q.w * 0.5 + 0.5).r)) hi = m; else lo = m; }
-            vec4 q = uVP * vec4(p + r * hi, 1.0); vec2 s = q.xy / q.w * 0.5 + 0.5, e = smoothstep(vec2(0.0), vec2(0.08), s) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - s);
-            vec3 h = min(texture2D(tCol, s).rgb, vec3(1.3));
-            c.rgb = mix(c.rgb, h, k * e.x * e.y);
-          }
-        }
         float b = 0.055, dy = p.y - uEye.y, h0 = exp(-b * max(0.0, uEye.y - uBase)), f = uMist * h0 * far * (abs(dy) < 0.5 ? 1.0 - 0.5 * b * dy : (1.0 - exp(-b * dy)) / (b * dy));
         float s = max(dot(v, uSunDir), 0.0);
         c.rgb = mix(c.rgb, uHorL * 0.85 + uSunCol * (0.7 * pow(s, 5.0) + 0.5 * pow(s, 40.0)), min(0.72, 1.0 - exp(-max(0.0, f))));
@@ -76,7 +58,7 @@ export class Camera2 {
     this.bright = pass({ tCol: tex() }, `${POS} uniform sampler2D tCol; uniform vec2 uTexel; uniform vec3 uSunDir;
       void main() {
         vec3 c = vec3(0.0);
-        for (int i = 0; i < 4; i++) { vec3 q = min(texture2D(tCol, uv0 + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * uTexel).rgb, vec3(14.0)); float l = max(q.r, max(q.g, q.b)); c += q * max(0.0, l - 1.15) / max(l, 1e-4) * 0.25; }
+        for (int i = 0; i < 4; i++) { vec3 q = min(texture2D(tCol, uv0 + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * uTexel).rgb, vec3(14.0)); float l = max(q.r, max(q.g, q.b)); c += q * max(0.0, l - 3.8) / max(l, 1e-4) * 0.25; }
         float d = texture2D(tDepth, uv0).r, s = max(dot(normalize(at(uv0, d) - uEye), uSunDir), 0.0);
         gl_FragColor = vec4(c, d >= 1.0 ? pow(s, 24.0) : 0.0);
       }`);
@@ -84,8 +66,8 @@ export class Camera2 {
       void main() { vec4 c = texture2D(tCol, uv0) * 0.227; c += (texture2D(tCol, uv0 + uStep * 1.385) + texture2D(tCol, uv0 - uStep * 1.385)) * 0.3162; c += (texture2D(tCol, uv0 + uStep * 3.231) + texture2D(tCol, uv0 - uStep * 3.231)) * 0.0703; gl_FragColor = c; }`);
     this.rays = pass({ tCol: tex(), uSun: { value: new THREE.Vector2() } }, `uniform sampler2D tCol; uniform vec2 uSun; float dither(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
       void main() { vec2 s = (uSun - uv0) / 20.0, q = uv0 + s * dither(gl_FragCoord.xy); float a = 0.0, w = 1.0; for (int i = 0; i < 20; i++) { a += texture2D(tCol, q).a * w; w *= 0.95; q += s; } gl_FragColor = vec4(vec3(a / 12.8), 1.0); }`);
-    this.film = pass({ tCol: tex(), tB1: tex(), tB2: tex(), tB3: tex(), tRays: tex(), uBlur: num(0), uRays: num(0) }, `${POS}
-      uniform sampler2D tCol, tB1, tB2, tB3, tRays; uniform mat4 uOld; uniform float uBlur, uRays; uniform vec3 uSunCol;
+    this.film = pass({ tCol: tex(), tB1: tex(), tB2: tex(), tB3: tex(), tRays: tex(), uBlur: num(0), uRays: num(0), uMine: num(0), uCar: { value: this.cars.map((c) => c.at) }, uMove: { value: this.cars.map((c) => c.move) } }, `${POS}
+      uniform sampler2D tCol, tB1, tB2, tB3, tRays; uniform mat4 uOld; uniform float uBlur, uRays, uMine; uniform vec4 uCar[6]; uniform vec3 uMove[6]; uniform vec3 uSunCol;
       vec3 film(vec3 c) {
         c = mat3(0.59719, 0.076, 0.0284, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * (c / 0.6);
         c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.432951) + 0.238081);
@@ -93,11 +75,12 @@ export class Camera2 {
       }
       void main() {
         vec4 c = texture2D(tCol, uv0);
-        if (uBlur > 0.0 && c.a < 1.5) {
-          vec3 p = at(uv0, texture2D(tDepth, uv0).r); vec4 q = uOld * vec4(p, 1.0); vec2 v = (uv0 - (q.xy / q.w * 0.5 + 0.5)) * uBlur; float l = length(v); v *= min(1.0, 0.035 / max(l, 1e-5));
-          if (l > 0.0012 && q.w > 0.0) {
+        if (uBlur > 0.0) { bool car = c.a > 1.5, still = false;
+          vec3 p = at(uv0, texture2D(tDepth, uv0).r); if (car) for (int i = 0; i < 6; i++) { vec3 o = p - uCar[i].xyz; if (dot(o, o) < uCar[i].w) { p -= uMove[i]; still = i == 0 && uMine > 0.5; break; } }
+          vec4 q = uOld * vec4(p, 1.0); vec2 v = (uv0 - (q.xy / q.w * 0.5 + 0.5)) * uBlur; float l = length(v); v *= min(1.0, 0.035 / max(l, 1e-5));
+          if (!still && l > 0.0012 && q.w > 0.0) {
             vec3 s = c.rgb; float n = 1.0, j = dither(gl_FragCoord.xy) - 0.5;
-            for (int i = 0; i < 7; i++) { vec4 t = texture2D(tCol, uv0 + v * ((float(i) + 0.5 + j) / 7.0 - 0.5)); if (t.a < 1.5) { s += t.rgb; n += 1.0; } }
+            for (int i = 0; i < 7; i++) { vec4 t = texture2D(tCol, uv0 + v * ((float(i) + 0.5 + j) / 7.0 - 0.5)); if ((t.a > 1.5) == car) { s += t.rgb; n += 1.0; } }
             c.rgb = s / n;
           }
         }
@@ -116,27 +99,51 @@ export class Camera2 {
     const make = (k, o = {}) => new THREE.WebGLRenderTarget(Math.max(2, Math.round(s.x / k)), Math.max(2, Math.round(s.y / k)), { type: THREE.HalfFloatType, depthBuffer: false, ...o });
     this.scene = make(1, { depthBuffer: true, samples: level.samples });
     this.scene.depthTexture = new THREE.DepthTexture(s.x, s.y, THREE.UnsignedIntType);
+    this.mirror = level.mirror ? make(1 / level.mirror, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }) : null;
     this.a = make(1); this.half = level.ao ? make(2) : null;
     this.b = [4, 8, 16].map((k) => [make(k), make(k)]); this.ray = level.rays ? make(4) : null;
-    this.all = [this.scene, this.a, this.half, this.ray, ...this.b.flat()].filter(Boolean);
+    this.all = [this.scene, this.a, this.mirror, this.half, this.ray, ...this.b.flat()].filter(Boolean);
     this.u.uTexel.value.set(1 / s.x, 1 / s.y);
+  }
+  // what the wet road mirrors: the same scene from below the road plane, without the ground itself
+  reflect(scene, camera, at, n) {
+    const on = this.mirror && U.uWet.value > 0;
+    U.uMirror.value = on ? 1 : 0; U.tMirror.value = this.mirror?.texture || null;
+    if (!on) return false;
+    const c = this.under, v = new THREE.Vector3(), w = this.flat.lerp(n, 0.15).normalize(), d = w.dot(at), side = (p) => p.addScaledVector(w, -2 * (w.dot(p) - d));
+    if (w.dot(camera.position) - d < 0.05) { U.uMirror.value = 0; return false; }
+    const look = camera.getWorldDirection(new THREE.Vector3()).add(camera.position);
+    c.position.copy(side(v.copy(camera.position))); c.up.set(0, 1, 0).applyQuaternion(camera.quaternion).reflect(w); c.lookAt(side(look));
+    c.projectionMatrix.copy(camera.projectionMatrix); c.updateMatrixWorld();
+    U.uMirVP.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse); U.uMirPlane.value.set(w.x, w.y, w.z, d);
+    // the near side of the view is cut along the road
+    const P = c.projectionMatrix.elements, pl = new THREE.Plane(w.clone(), -d - 0.02).applyMatrix4(c.matrixWorldInverse), k = new THREE.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant);
+    const q = new THREE.Vector4((Math.sign(k.x) + P[8]) / P[0], (Math.sign(k.y) + P[9]) / P[5], -1, (1 + P[10]) / P[14]); k.multiplyScalar(2 / k.dot(q));
+    P[2] = k.x; P[6] = k.y; P[10] = k.z + 1; P[14] = k.w; c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    this.hidden ??= (() => { const l = []; scene.traverse((m) => m.userData.ground && l.push(m)); return l; })();
+    const was = this.hidden.map((m) => m.visible); this.hidden.forEach((m) => { m.visible = false; });
+    U.tMirror.value = null; this.r.setRenderTarget(this.mirror); this.r.render(scene, c); U.tMirror.value = this.mirror.texture;
+    this.hidden.forEach((m, i) => { m.visible = was[i]; });
+    return true;
   }
   run(mat, to) { this.tri.material = mat; this.r.setRenderTarget(to); this.r.render(this.stage, this.cam); }
 
-  // look: { mist, base, blur } for this frame
-  render(scene, camera, { mist = 0, base = 0, blur = 0 } = {}) {
+  // look for this frame: { mist, blur, at: a point of the road, up: its slope }
+  render(scene, camera, { mist = 0, blur = 0, at, up, mine = false } = {}) {
     const { u, r, q } = this;
     r.info.autoReset = false; r.info.reset();
-    r.setRenderTarget(this.scene); r.render(scene, camera);
+    camera.updateMatrixWorld();
+    const drawn = this.reflect(scene, camera, at, up);      // shadows are drawn with it, no need to repeat
+    r.shadowMap.autoUpdate = !drawn; r.setRenderTarget(this.scene); r.render(scene, camera); r.shadowMap.autoUpdate = true;
     u.uVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); u.uInv.value.copy(u.uVP.value).invert(); u.uEye.value.copy(camera.position); u.tDepth.value = this.scene.depthTexture;
     const m = this.mix.uniforms, P = camera.projectionMatrix.elements; m.uNear.value.set(camera.near, camera.far);
     if (q.ao) { this.ao.uniforms.uTan.value.set(1 / P[0], 1 / P[5]); this.run(this.ao, this.half); }
-    m.tCol.value = this.scene.texture; m.tAO.value = this.half?.texture || null; m.uAO.value = q.ao ? 0.9 : 0; m.uSteps.value = U.uWet.value > 0 ? q.mirror : 0; m.uMist.value = mist; m.uBase.value = base;
+    m.tCol.value = this.scene.texture; m.tAO.value = this.half?.texture || null; m.uAO.value = q.ao ? 0.9 : 0; m.uMist.value = mist; m.uBase.value = at.y;
     this.run(this.mix, this.a);
     this.bright.uniforms.tCol.value = this.a.texture; this.run(this.bright, this.b[0][0]);
     if (this.ray) {
       const s = this.s ??= new THREE.Vector4(), d = U.uSunDir.value; s.set(d.x, d.y, d.z, 0).applyMatrix4(u.uVP.value);
-      const on = s.w > 0.05; this.film.uniforms.uRays.value = on ? 0.75 * Math.min(1, s.w * 2) : 0;
+      const on = s.w > 0.05; this.film.uniforms.uRays.value = on ? 0.6 * Math.min(1, s.w * 2) : 0;
       if (on) { this.rays.uniforms.tCol.value = this.b[0][0].texture; this.rays.uniforms.uSun.value.set(s.x / s.w / 2 + 0.5, s.y / s.w / 2 + 0.5); this.run(this.rays, this.ray); }
     } else this.film.uniforms.uRays.value = 0;
     const B = this.blur.uniforms;
@@ -145,7 +152,7 @@ export class Camera2 {
       B.tCol.value = from.texture; B.uStep.value.set(1 / x.width, 0); this.run(this.blur, from === x ? y : x);
       if (from === x) { B.tCol.value = y.texture; B.uStep.value.set(0, 1 / x.height); this.run(this.blur, x); from = x; } else { B.tCol.value = x.texture; B.uStep.value.set(0, 1 / x.height); this.run(this.blur, y); from = y; }
     }
-    const f = this.film.uniforms; f.tCol.value = this.a.texture; f.tB1.value = this.b[0][0].texture; f.tB2.value = this.b[1][1].texture; f.tB3.value = this.b[2][1].texture; f.tRays.value = this.ray?.texture || null; f.uBlur.value = q.blur ? blur : 0;
+    const f = this.film.uniforms; f.tCol.value = this.a.texture; f.tB1.value = this.b[0][0].texture; f.tB2.value = this.b[1][1].texture; f.tB3.value = this.b[2][1].texture; f.tRays.value = this.ray?.texture || null; f.uBlur.value = q.blur ? blur : 0; f.uMine.value = mine ? 1 : 0;      // the car being driven is never blurred
     this.run(this.film, null);
     u.uOld.value.copy(u.uVP.value);
   }

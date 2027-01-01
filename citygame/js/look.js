@@ -4,14 +4,28 @@ import * as THREE from '../vendor/three.module.min.js';
 
 export const U = {
   uTime: { value: 0 }, uGlow: { value: 0 }, uStars: { value: 0 },
-  uWet: { value: 1 }, uTopL: { value: new THREE.Color() }, uHorL: { value: new THREE.Color() },       // the same colours as brightness before the film curve
+  uWet: { value: 1 }, uMirror: { value: 0 }, tMirror: { value: null }, uMirVP: { value: new THREE.Matrix4() }, uMirPlane: { value: new THREE.Vector4() },
+  uTopL: { value: new THREE.Color() }, uHorL: { value: new THREE.Color() },       // the same colours as brightness before the film curve
   uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },       // sky colours as seen on screen
   uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() },
 };
 
+// Soft shadows: sharp where the thing touches the ground, softer the farther it is.
+// First a few looks for what blocks the sun and how far it is, then a blur of that width.
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace('float getShadow(', `
+  float softShadow(sampler2D map, vec2 size, vec2 uv, float z) {
+    vec2 px = 1.0 / size; float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.283, sum = 0.0, n = 0.0;
+    for (int i = 0; i < 7; i++) { float t = turn + float(i) * 2.4; float d = unpackRGBAToDepth(texture2D(map, uv + vec2(cos(t), sin(t)) * sqrt((float(i) + 0.5) / 7.0) * 7.0 * px)); if (d < z) { sum += d; n += 1.0; } }
+    if (n < 0.5) return 1.0;
+    float w = clamp((z - sum / n) * 479.0 * 0.03 * size.x / 150.0, 1.0, 8.0), s = 0.0;
+    for (int i = 0; i < 14; i++) { float t = turn + float(i) * 2.4; s += step(z, unpackRGBAToDepth(texture2D(map, uv + vec2(cos(t), sin(t)) * sqrt((float(i) + 0.5) / 14.0) * w * px))); }
+    return s / 14.0;
+  }
+  float getShadow(`).replace('#if defined( SHADOWMAP_TYPE_PCF )', '#if defined( SHADOWMAP_TYPE_PCF )\n shadow = softShadow(shadowMap, shadowMapSize, shadowCoord.xy, shadowCoord.z);\n#elif defined( SHADOWMAP_NEVER )');
+
 // Undoes the film curve (ACES) of post.js: the sky is chosen as it must look on screen.
 export const UNFILM = `vec3 unfilm(vec3 c) {
-  c = clamp(c, 0.0, 0.94); c = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(0.04045)));
+  c = max(c, 0.0); c *= min(1.0, 0.94 / max(c.r, max(c.g, c.b))); c = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(0.04045)));
   c = clamp(inverse(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602)) * c, 0.0, 0.97);
   vec3 a = 1.0 - 0.983729 * c, b = 0.0245786 - 0.432951 * c, k = -(0.000090537 + 0.238081 * c);
   return max(vec3(0.0), inverse(mat3(0.59719, 0.076, 0.0284, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777)) * ((-b + sqrt(b * b - 4.0 * a * k)) / (2.0 * a))) * 0.6;
@@ -83,8 +97,8 @@ export function surfaces() {
   const speck = (k, soft) => texture(relief(grey(S, (x, y, i) => 128 + (rnd() - 0.5) * k + (fine[i] - 0.5) * soft)), false);
   const asphalt = canvas(S, S, (g) => {
     g.drawImage(grey(S, (x, y, i) => 128 + (rnd() - 0.5) * 62 + (fine[i] - 0.5) * 40), 0, 0);
-    g.strokeStyle = 'rgba(40,40,40,.5)'; g.lineWidth = 1;
-    for (let k = 0; k < 3; k++) { let x = rnd() * S, y = rnd() * S; g.beginPath(); g.moveTo(x, y); for (let q = 0; q < 9; q++) g.lineTo(x += (rnd() - 0.4) * 22, y += (rnd() - 0.4) * 22); g.stroke(); }
+    g.strokeStyle = 'rgba(24,24,24,.75)'; g.lineWidth = 1.3;
+    for (let k = 0; k < 5; k++) { let x = rnd() * S, y = rnd() * S; g.beginPath(); g.moveTo(x, y); for (let q = 0; q < 9; q++) g.lineTo(x += (rnd() - 0.4) * 22, y += (rnd() - 0.4) * 22); g.stroke(); }
   });
   const tiles = canvas(S, S, (g) => {
     const n = 8, s = S / n;
@@ -117,7 +131,7 @@ const SKYFN = `
 
 // Adds a surface or a reflection to an ordinary material.
 //   detail: name of the surface, size: metres per picture
-//   gloss: 'paint' | 'water' | 'glass' (glass reads the mask texture `info`)
+//   gloss: 'wet' | 'water' | 'glass' | 'leaf' (glass reads the mask texture `info`)
 export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, info = null, mark = false, bump = 0, cabin = false } = {}) {
   const map = detail && { value: surfaces()[detail] }, cloudy = { value: surfaces().cloudy };
   m.customProgramCacheKey = () => `look-${!!detail}-${gloss}-${mark}-${bump}-${cabin}`;
@@ -129,27 +143,46 @@ export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, 
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;${cabin ? ' varying vec4 vCab; varying vec3 vSide;' : ''}${gloss === 'glass' ? ' varying vec2 vInfo;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\n${VERT}${gloss === 'glass' ? ' vInfo = uv;' : ''}${cabin ? ' vCab = vec4(position, uv.x); vSide = normal;' : ''}`);
     let f = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vWP; varying vec3 vWN; uniform float uTime, uGlow, uSize, uStrength; uniform vec3 uTopL, uHorL, uSunDir, uSunCol; uniform sampler2D uCloudy; uniform float uWet, uBump; vec3 dTex; float pud;
-      ${detail ? 'uniform sampler2D uDetail;' : ''} ${gloss === 'glass' ? 'uniform sampler2D uInfo; varying vec2 vInfo;' : ''} ${gloss && gloss !== 'leaf' ? SKYFN : ''} ${cabin ? 'varying vec4 vCab; varying vec3 vSide; float win;' : ''}`);
+      varying vec3 vWP; varying vec3 vWN; uniform float uTime, uGlow, uSize, uStrength; uniform vec3 uTopL, uHorL, uSunDir, uSunCol; uniform sampler2D uCloudy; uniform float uWet, uBump, uStars, uMirror; uniform sampler2D tMirror; uniform mat4 uMirVP; uniform vec4 uMirPlane; vec3 dTex; float pud = 0.0, damp = 0.0, rough = 0.85;
+      ${detail ? 'uniform sampler2D uDetail;' : ''} ${gloss === 'glass' ? 'uniform sampler2D uInfo; varying vec2 vInfo;' : ''} ${gloss && gloss !== 'leaf' ? SKYFN : ''} ${cabin ? 'varying vec4 vCab; varying vec3 vSide; float win = 0.0; vec3 emit = vec3(0.0);' : ''}`);
     if (cabin) f = f.replace('#include <color_fragment>', `#include <color_fragment>
       ${cabin}
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.007, 0.01), win);`);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.007, 0.01), win);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(roughnessFactor, 0.05, win);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor *= 1.0 - win;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += emit;');
     if (detail && gloss !== 'leaf') f = f.replace('#include <color_fragment>', `#include <color_fragment>
-      { vec2 at = abs(normalize(vWN).y) < 0.5 ? vec2(vWP.x + vWP.z, vWP.y) : vWP.xz;      // walls are painted along the wall
-        dTex = texture2D(uDetail, at / uSize).rgb; float d = dTex.b, far = texture2D(uCloudy, vWP.xz / 61.0).g, mid = texture2D(uCloudy, vWP.zx / 9.7).g;
-        diffuseColor.rgb *= 1.0 + uStrength * ((d - 0.5) * 1.5 + (far - 0.5) * 0.75 + (mid - 0.5) * 0.45);
-        ${gloss === 'wet' ? 'pud = smoothstep(0.575, 0.625, texture2D(uCloudy, vWP.xz / 27.0).g * 0.68 + texture2D(uCloudy, vWP.zx / 7.3).g * 0.32 + (0.5 - d) * 0.12) * uWet; diffuseColor.rgb *= 1.0 - uWet * (0.34 + 0.3 * pud);' : ''} }`);
+      { float up = abs(normalize(vWN).y); vec2 at = up < 0.5 ? vec2(vWP.x + vWP.z, vWP.y) : vWP.xz;      // walls are painted along the wall
+        float far = texture2D(uCloudy, vWP.xz / 61.0).g, mid = texture2D(uCloudy, vWP.zx / 9.7).g;
+        dTex = texture2D(uDetail, at / uSize).rgb;
+        ${detail !== 'tiles' ? `if (up >= 0.5) {      // the same picture turned and stretched, mixed in by patches: the eye finds no repeats
+          const mat2 T = mat2(0.799, 0.602, -0.602, 0.799); vec3 o = texture2D(uDetail, T * at / (uSize * 1.43) + 0.37).rgb; o.rg = (o.rg - 0.5) * T + 0.5;
+          dTex = mix(dTex, o, smoothstep(0.42, 0.58, texture2D(uCloudy, vWP.zx / 23.0).g)); }` : ''}
+        float d = dTex.b;
+        diffuseColor.rgb *= 1.0 + uStrength * ((d - 0.5) * 1.5 + (far - 0.5) * 0.9 + (mid - 0.5) * 0.5);
+        ${gloss === 'wet' ? `// roughness: dry asphalt 0.85, damp 0.2, puddles near 0
+        float w1 = texture2D(uCloudy, vWP.xz / 27.0).g * 0.68 + texture2D(uCloudy, vWP.zx / 7.3).g * 0.32 + (0.5 - d) * 0.12;
+        damp = smoothstep(0.34, 0.47, w1) * uWet; pud = smoothstep(0.565, 0.61, w1) * uWet; rough = mix(mix(0.85, 0.2, damp), 0.02, pud);
+        diffuseColor.rgb *= 1.0 - 0.38 * damp - 0.22 * pud;` : ''} }`);
     // grains and cracks catch the light
     if (detail && bump && gloss !== 'leaf') f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (abs(normalize(vWN).y) > 0.5) normal = normalize(normal + mat3(viewMatrix) * vec3(dTex.r - 0.5, 0.0, dTex.g - 0.5) * 2.0 * uBump * (1.0 - ${gloss === 'wet' ? 'pud' : '0.0'}));`);
     if (gloss === 'wet') f = f.replace('#include <opaque_fragment>', `
-      float mir = 0.0;
-      if (uWet > 0.0) { vec3 v = normalize(vWP - cameraPosition), up = normalize(vWN), n = normalize(up + vec3(dTex.r - 0.5, 0.0, dTex.g - 0.5) * 0.35 * (1.0 - pud)), r = reflect(v, n); r.y = abs(r.y);
-        float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-v, up), 0.0), 5.0), lit = clamp(reflectedLight.directDiffuse.g / max(diffuseColor.g * 0.5, 0.01), 0.0, 1.0);
-        mir = uWet * min(0.85, mix(0.5, 1.0, pud) * fr * 1.1 + 0.07 * pud);
-        outgoingLight = mix(outgoingLight, mix(uHorL, mix(vec3(dot(uTopL, vec3(0.33))), uTopL, 0.6), 1.0 - exp(-r.y * 3.0)), mir);
-        outgoingLight += uSunCol * lit * (pow(max(dot(r, uSunDir), 0.0), mix(28.0, 900.0, pud)) * mix(0.5, 9.0, pud)) * (0.15 + fr); }
-      #include <opaque_fragment>`).replace('#include <dithering_fragment>', 'gl_FragColor.a = 1.0 - mir;');
+      { vec3 v = normalize(vWP - cameraPosition), up = normalize(vWN), n = normalize(up + vec3(dTex.r - 0.5, 0.0, dTex.g - 0.5) * mix(1.1, 0.3, damp) * (1.0 - pud)), r = reflect(v, n), h = normalize(uSunDir - v);
+        vec3 E = reflectedLight.directDiffuse / max(diffuseColor.rgb, vec3(0.01)) * 3.1416;      // light that got past the shadows
+        float a = max(rough * rough, 0.012), nh = max(dot(n, h), 0.0), lh = max(dot(uSunDir, h), 0.0), q = nh * nh * (a * a - 1.0) + 1.0;
+        float sun = a * a / (3.1416 * q * q * max(0.1, lh * lh) * (rough * 4.0 + 2.0)) * (0.04 + 0.96 * pow(1.0 - lh, 5.0));
+        float mir = (0.04 + max(0.0, 0.96 - rough) * pow(1.0 - max(dot(-v, up), 0.0), 5.0)) * mix(1.0, 1.35, damp) + 0.06 * pud;
+        vec3 sky = mix(uHorL, mix(vec3(dot(uTopL, vec3(0.33))), uTopL, 0.6), 1.0 - exp(-abs(r.y) * 3.0)), c = sky;
+        if (uMirror > 0.0 && damp > 0.0) {      // the scene drawn by a camera under the road; rougher places read a softer copy
+          float e = dot(vWP, uMirPlane.xyz) - uMirPlane.w; vec4 m = uMirVP * vec4(vWP + reflect(v, uMirPlane.xyz) * 8.0, 1.0);
+          vec2 s = m.xy / m.w + (n.xz - up.xz) * vec2(0.10, 0.16); float lod = clamp(rough * 13.0, 0.0, 4.5), st = (0.002 + rough * 0.05);
+          vec3 g = textureLod(tMirror, s, lod).rgb * 0.4 + (textureLod(tMirror, s + vec2(0.0, st), lod).rgb + textureLod(tMirror, s - vec2(0.0, st), lod).rgb) * 0.3;
+          vec2 k = smoothstep(vec2(-0.35), vec2(-0.05), s) * smoothstep(vec2(-0.35), vec2(-0.05), 1.0 - s);
+          c = mix(sky, g, k.x * k.y * (1.0 - smoothstep(1.5, 5.0, abs(e)))); }
+        outgoingLight = mix(outgoingLight, c, clamp(mir, 0.0, 0.9));
+        outgoingLight += min(E * sun, vec3(9.0)) * (1.0 - 0.85 * uStars); }
+      #include <opaque_fragment>`);
     if (mark) f = f.replace('#include <dithering_fragment>', 'gl_FragColor.a = 2.0;');
     if (gloss === 'leaf') f = f.replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 n = normalize(vWN), v = normalize(cameraPosition - vWP);
@@ -164,11 +197,6 @@ export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, 
         outgoingLight = mix(outgoingLight, skyAt(r) * (0.55 + 0.9 * shine), i3.r * k);
         vec3 lamp = mix(vec3(1.0, 0.56, 0.2), vec3(0.75, 0.85, 1.0), i3.b);
         outgoingLight += lamp * i3.g * i3.g * uGlow * 1.25; }
-      #include <opaque_fragment>`);
-    if (gloss === 'paint') f = f.replace('#include <opaque_fragment>', `
-      { vec3 v = normalize(vWP - cameraPosition), n = normalize(vWN), r = reflect(v, n);
-        float k = ${cabin ? '(1.0 + 0.8 * win) *' : ''} uStrength * (0.05 + 0.6 * pow(1.0 - max(dot(-v, n), 0.0), 4.0));
-        outgoingLight = mix(outgoingLight, mix(uHorL * 0.22, skyAt(r), smoothstep(-0.06, 0.06, r.y)), k); }
       #include <opaque_fragment>`);
     if (gloss === 'water') f = f.replace('#include <opaque_fragment>', `
       { vec2 q = vWP.xz; float a = texture2D(uCloudy, q / 17.0 + uTime * vec2(0.012, 0.007)).g, b = texture2D(uCloudy, q.yx / 11.0 - uTime * vec2(0.009, 0.013)).g;
@@ -205,6 +233,7 @@ export function makeSky(scene) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), m);
   sky.frustumCulled = false; sky.renderOrder = 30;
   scene.add(sky);
+  return sky;
 }
 
 // mountains dissolve in the colour of the sky, whatever the hour

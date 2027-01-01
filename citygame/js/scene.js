@@ -12,6 +12,13 @@ import { U, unfilm, dress, makeSky, hazy, canvas, texture } from './look.js';
 import { sunAt, moodAt, Quality } from './light.js';
 
 const C = (h) => new THREE.Color(h);
+// flames from the exhaust: brighter than white, so the camera makes them glow
+function fire(scene) {
+  const cone = (r, l, c) => { const g = new THREE.ConeGeometry(r, l, 8, 1, true).rotateX(-Math.PI / 2).translate(0, 0, -l / 2), m = new THREE.MeshBasicMaterial({ ...KEEP, blendDst: THREE.OneFactor, transparent: true, depthWrite: false, fog: false }); m.color.setRGB(...c); return [-0.55, 0.55].map((x) => new THREE.Mesh(g, m).translateX(x).translateY(0.3)); };
+  const g = new THREE.Group(); g.add(...cone(0.085, 0.75, [9, 2.6, 0.5]), ...cone(0.05, 0.42, [6, 8, 14]));
+  g.matrixAutoUpdate = false; g.visible = false; g.traverse((m) => { m.frustumCulled = false; }); scene.add(g);
+  return g;
+}
 // blending that leaves alpha alone: there the materials keep notes for the camera (post.js)
 const KEEP = { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
 const COLORS = { grass: 0x86a860, park: 0x7fa956, wood: 0x5f8f48, pitch: 0x5fa562, sand: 0xdcc796, water: 0x3f8fbd, parking: 0x6d7075, paved: 0xb9b2a6 };
@@ -26,7 +33,7 @@ function flat(color, order, extra = {}, look = null) {
   if (look) dress(m, look);
   return (geo) => {
     const mesh = new THREE.Mesh(geo, m);
-    mesh.renderOrder = order; mesh.receiveShadow = true;
+    mesh.renderOrder = order; mesh.receiveShadow = true; mesh.userData.ground = true;
     return mesh;
   };
 }
@@ -235,7 +242,7 @@ function buildTerrain(relief, scene, photo, look) {
   g.setAttribute('normal', new THREE.BufferAttribute(slopes(p, relief), 3));
   g.setIndex(idx);
   const mesh = new THREE.Mesh(g, dress(new THREE.MeshLambertMaterial({ color: 0xb7b596 }), { detail: 'soil', size: 5, bump: 0.6 }));
-  mesh.receiveShadow = true;
+  mesh.userData.ground = true;  mesh.receiveShadow = true;
   scene.add(mesh);
   if (!photo) return;
   const f = new Flat(relief), h = HALF + MARGIN, span = h * 2, uv = [];
@@ -443,7 +450,7 @@ export function buildCity(city, world, scene, { far = null, photo = null, sat = 
 }
 
 // ------------------------------------------------------------------ cars
-const PAINT = [0xd62828, 0xf4f4f2, 0x1d3557, 0x2a9d8f, 0xf2b705, 0x30343b, 0xa8b0b8, 0x7b2cbf];
+const PAINT = [0x0d4fd6, 0xd62828, 0xf4f4f2, 0x1d3557, 0x2a9d8f, 0xf2b705, 0x30343b, 0xa8b0b8, 0x7b2cbf];
 export class Cars {
   constructor(n, scene) {
     this.kinds = [true, false].map((fine) => ({ n: 0, parts: carParts(fine).map(({ geo, mat, tint, wheel, shadow = false }) => {
@@ -453,6 +460,8 @@ export class Cars {
       scene.add(mesh);
       return { mesh, tint, wheel };
     }) }));
+    scene.userData.air = (t) => { for (const { parts } of this.kinds) for (const { mesh: { material: m } } of parts) if (m.isMeshStandardMaterial) m.envMap = t; };
+    this.fire = fire(scene); this.burn = 0;
     this.paint = Array.from({ length: n }, (_, i) => C(PAINT[i % PAINT.length]));
     this.m = new THREE.Matrix4(); this.w = new THREE.Matrix4(); this.e = new THREE.Euler();
   }
@@ -467,6 +476,7 @@ export class Cars {
     this.e.set(Math.atan2(b - f, 2.7), c.yaw, Math.atan2(at(0, 0.8) - at(0, -0.8), 1.6), 'YXZ');
     this.m.makeRotationFromEuler(this.e).setPosition(c.x, (f + b) / 2, c.z);
     for (const p of parts) if (!p.wheel) { p.mesh.setMatrixAt(k, this.m); if (p.tint) p.mesh.setColorAt(k, this.paint[i]); }
+    if (i === this.mine) { this.fire.visible = this.burn > 0; if (this.burn > 0) { const s = 0.5 + Math.random() * 0.7; this.fire.matrix.copy(this.m).multiply(this.w.makeScale(1, 1, s * Math.min(1, this.burn * 4)).setPosition(0, 0, -2.06)); } }
     let q = k * 4;
     for (const z of [Car.axle, -Car.axle]) for (const x of [Car.track, -Car.track]) {
       this.w.makeRotationFromEuler(this.e.set(x > 0 ? c.spin : -c.spin, (z > 0 ? -c.steer * 0.5 : 0) + (x > 0 ? 0 : Math.PI), 0, 'YXZ')).setPosition(x, Car.wheel, z).premultiply(this.m);
@@ -479,11 +489,24 @@ export class Cars {
 
 // ------------------------------------------------------------------ stage
 const LEVELS = [
-  { ratio: 2, shadow: 2048, near: 150, samples: 4, ao: true, mirror: 16, rays: true, blur: true },
-  { ratio: 1.6, shadow: 2048, near: 90, samples: 4, ao: false, mirror: 16, rays: true, blur: true },
-  { ratio: 1.3, shadow: 1024, near: 45, samples: 2, ao: false, mirror: 10, rays: true, blur: true },
+  { ratio: 2, shadow: 2048, near: 150, samples: 4, ao: true, mirror: 0.5, rays: true, blur: true },
+  { ratio: 1.6, shadow: 2048, near: 90, samples: 4, ao: true, mirror: 0.36, rays: true, blur: true },
+  { ratio: 1.3, shadow: 1024, near: 45, samples: 2, ao: false, mirror: 0.28, rays: true, blur: true },
   { ratio: 1, shadow: 1024, near: 0, samples: 0, ao: false, mirror: 0, rays: false, blur: false },
 ];
+// What shiny things see around them: the real sky, dark ground and a line of roofs.
+function makeAir(renderer, sky) {
+  const world = new THREE.Scene(), pm = new THREE.PMREMGenerator(renderer), dome = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), sky);
+  const ground = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: false }), roofs = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: false });
+  dome.frustumCulled = false; world.add(dome, new THREE.Mesh(new THREE.CircleGeometry(90, 32).rotateX(-Math.PI / 2).translate(0, -1, 0), ground));
+  for (let i = 0; i < 22; i++) { const a = (i / 22) * 6.283, h = 5 + ((i * 37) % 11); world.add(new THREE.Mesh(new THREE.BoxGeometry(13 + (i * 5) % 7, h, 2).translate(0, h / 2 - 1, -55).rotateY(a), roofs)); }
+  let last = null;
+  return (m) => {
+    ground.color.setRGB(...m.ground.map((v, i) => 0.09 * v * (m.fill + m.power * 0.4 * m.sun[i]) )); roofs.color.copy(U.uHorL.value).multiplyScalar(0.22);
+    const t = pm.fromScene(world, 0, 0.1, 200); last?.dispose(); last = t;
+    return t.texture;
+  };
+}
 export function makeStage(view) {
   const renderer = new THREE.WebGLRenderer({ canvas: view, antialias: false, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
@@ -491,12 +514,12 @@ export function makeStage(view) {
   const post = new Camera2(renderer);
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xffffff, 120, 1900);
-  makeSky(scene);
+  const sky = makeSky(scene), env = makeAir(renderer, sky.material);
   const camera = new THREE.PerspectiveCamera(62, 1, 0.3, 34000);
   const hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1), sun = new THREE.DirectionalLight(0xffffff, 1);
   sun.castShadow = true;
   Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 1, far: 480 });
-  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.16; sun.shadow.radius = 2.2;
+  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.16; 
   // headlights of the player's car
   const beam = new THREE.SpotLight(0xfff0cf, 0, 55, 0.55, 0.7, 1.1);
   beam.visible = false;
@@ -522,12 +545,13 @@ export function makeStage(view) {
     U.uTopL.value.setRGB(...unfilm(m.top)); U.uHorL.value.setRGB(...unfilm(m.hor)); scene.fog.color.copy(U.uHorL.value);
     mist = m.mist;
     srgb(hemi.color, m.sky); srgb(hemi.groundColor, m.ground); srgb(sun.color, m.sun);
+    scene.userData.air?.(env(m));
     hemi.intensity = m.fill; sun.intensity = m.power;
     beam.intensity = m.glow * 170; beam.visible = m.glow > 0.3;
     document.querySelector('#hud').classList.toggle('dark', m.glow > 0.6);
     const l = scene.userData.lamps, signs = scene.userData.signs;
     if (signs) signs.emissiveIntensity = m.glow * 0.85;
-    if (l) { l.pools.visible = m.glow > 0.05; l.pools.material.opacity = m.glow; l.bulb.color.setHex(m.glow > 0.3 ? 0xffd08a : 0x9aa0a2); if (m.glow > 0.3) l.bulb.color.multiplyScalar(9); }
+    if (l) { l.pools.visible = m.glow > 0.05; l.pools.material.opacity = m.glow * 0.6; l.bulb.color.setHex(m.glow > 0.3 ? 0xffd08a : 0x9aa0a2); if (m.glow > 0.3) l.bulb.color.multiplyScalar(9); }
   };
   // the shadow window follows the player in whole steps, otherwise shadow edges crawl
   let cell = '';
@@ -544,7 +568,13 @@ export function makeStage(view) {
     sun.target.position.set(x, y, z); sun.position.set(x, y, z).addScaledVector(dir, 235);
   };
   let mist = 0;
-  const shoot = (x, y, z, speed) => post.render(scene, camera, { mist: mist * (1 + 0.5 * U.uWet.value), base: y, blur: Math.min(1, Math.max(0, speed - 5) / 14) });
+  const road = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const shoot = (x, z, H, speed, cars = [], mine = false) => {
+    road.set(x, H(x, z) + 0.06, z); up.set(H(x - 5, z) - H(x + 5, z), 10, H(x, z - 5) - H(x, z + 5)).normalize();
+    post.cars.forEach((c, i) => { const q = cars[i]; if (q) { c.at.set(q.x, H(q.x, q.z) + 0.6, q.z, 7); c.move.set(q.x - (q.ox ?? q.x), 0, q.z - (q.oz ?? q.z)); } else c.at.w = 0; });
+    for (const q of cars) { q.ox = q.x; q.oz = q.z; }
+    post.render(scene, camera, { mist: mist * (1 + 0.5 * U.uWet.value), at: road, up, mine, blur: Math.min(1, Math.max(0, speed - 4) / 10) });
+  };
   const watch = (dt) => { if (quality.frame(dt)) resize(); };
   return { renderer, scene, camera, light, watch, hour, sunAt, quality, shoot };
 }
