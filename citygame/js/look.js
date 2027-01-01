@@ -47,8 +47,21 @@ export const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 export function canvas(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
+  const g = c.getContext('2d'); draw(g, w, h);
+  // Safari adds a little noise to canvases against tracking; pure 255 then wraps round to 0 and leaves coloured specks, so stay off the ends
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-atop'; g.shadowColor = 'transparent'; g.fillStyle = 'rgba(128,128,128,.025)'; g.fillRect(0, 0, w, h);
   return c;
+}
+// a soft round spot, fading through [distance, opacity] steps. Made of plain numbers, not of a canvas, see above
+export function blot(size, [r, g, b], steps) {
+  const d = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const q = Math.hypot((i % size) + 0.5 - size / 2, ((i / size) | 0) + 0.5 - size / 2) / (size / 2); let a = 0;
+    for (let k = 1; k < steps.length; k++) if (q >= steps[k - 1][0] && q < steps[k][0]) a = steps[k - 1][1] + (steps[k][1] - steps[k - 1][1]) * (q - steps[k - 1][0]) / (steps[k][0] - steps[k - 1][0]);
+    d.set([r, g, b, a * 255], i * 4);
+  }
+  const t = new THREE.DataTexture(d, size, size); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  return t;
 }
 export function texture(c, colour = true, repeat = true) {
   const t = new THREE.CanvasTexture(c);
@@ -152,7 +165,7 @@ export function leafShade() {
 }
 // soft dark spots where things stand on the ground
 export function contact(n) {
-  const t = texture(canvas(64, 64, (g) => { const q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, 'rgba(0,0,0,.66)'); q.addColorStop(0.45, 'rgba(0,0,0,.36)'); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); }), true, false);
+  const t = blot(64, [0, 0, 0], [[0, 0.66], [0.45, 0.36], [1, 0]]);
   const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -60,
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }), n);
   m.frustumCulled = false; m.renderOrder = 33; m.userData.ground = true;
@@ -264,6 +277,13 @@ export function makeSky(scene) {
     side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...U, uCloudy: { value: surfaces().cloudy } },
     vertexShader: 'varying vec3 d; void main() { d = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
     fragmentShader: `${UNFILM} varying vec3 d; uniform vec3 uTop, uHor, uSunDir, uSunCol; uniform float uTime, uStars, uGlow; uniform sampler2D uCloudy;
+      // stars: one at a random place in some of the cells of an even net over the sky; whole numbers give the same answer on every phone
+      uvec3 mixed(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v; }
+      vec3 stars(vec3 r, float n, float share, float size) {
+        vec2 p = r.xz / (abs(r.x) + r.y + abs(r.z)) * n, c = floor(p); uvec3 h = mixed(uvec3(ivec3(ivec2(c) + 4096, int(n)))); vec3 a = vec3(h & 65535u) / 65535.0, b = vec3(mixed(h) & 65535u) / 65535.0;
+        if (a.z > share) return vec3(0.0);
+        float l = length(p - c - 0.15 - 0.7 * a.xy) / n, m = pow(b.x, 3.0);      // few are bright
+        return mix(vec3(1.0, 0.86, 0.72), vec3(0.78, 0.87, 1.0), b.y) * smoothstep(size * (0.7 + 0.6 * m), 0.0, l) * (0.35 + 1.1 * m) * (0.85 + 0.15 * sin(uTime * (1.5 + 3.0 * b.z) + b.y * 40.0)); }
       void main() {
         vec3 r = normalize(d); float h = max(r.y, 0.0), s = max(dot(r, uSunDir), 0.0);
         vec3 c = mix(uHor, uTop, 1.0 - exp(-h * 4.0));
@@ -274,8 +294,7 @@ export function makeSky(scene) {
           float k = smoothstep(0.52, 0.76, a * 0.72 + b * 0.28) * smoothstep(0.015, 0.2, h);
           vec3 lit = mix(uHor, vec3(1.0), 0.55 * (1.0 - uStars)) + uSunCol * 0.18 * pow(s, 3.0);
           c = mix(c, mix(lit, uTop, 0.25 * b), k * (0.8 - 0.45 * uStars));
-          vec2 g = floor(r.xz / (h + 0.3) * 240.0); float n = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
-          c += step(0.9972, n) * uStars * (1.0 - k) * smoothstep(0.03, 0.25, h) * (0.4 + 0.6 * fract(n * 91.0));
+          if (uStars > 0.0) c += (stars(r, 26.0, 0.3, 0.0034) + stars(r, 61.0, 0.42, 0.0022) * 0.75) * uStars * (1.0 - k) * smoothstep(0.02, 0.3, h);
         }
         gl_FragColor = vec4(unfilm(c) + uSunCol * (smoothstep(0.99955, 0.9998, s) * 22.0 + pow(s, 900.0) * 2.5) * (1.0 - uStars * 0.85), 1.0);
       }`,

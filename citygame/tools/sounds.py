@@ -11,10 +11,12 @@ import numpy as np
 SRC, OUT, SR, PAD = pathlib.Path(sys.argv[1]), pathlib.Path(__file__).parent.parent / 'sounds', 32000, 0.25
 LOOPS = {  # name: file, from, length, cross-fade
     'skid': ('tire_skid-4', 2.2, 1.9, 0.35), 'city': ('traffic-5', 0.1, 9.0, 1.2), 'cars': ('traffic-2', 0.1, 12.6, 1.5),
-    'birds': ('forest-1', 0.1, 12.6, 1.5), 'night': ('crickets-2', 0.1, 9.9, 1.2), 'river': ('water_flow-2', 0.1, 7.3, 1.2), 'wind': ('wind-4', 0.1, 12.6, 1.5)}
+    'birds': ('forest-1', 0.1, 12.6, 1.5), 'night': ('crickets-2', 0.1, 9.9, 1.2), 'fire': ('campfire-1', 0.1, 9.0, 1.2), 'river': ('water_flow-2', 0.1, 7.3, 1.2), 'wind': ('wind-4', 0.1, 12.6, 1.5)}
 SHOTS = {  # name: file, from, length, loudest sample
     'start': ('car_start-1', 0, 2.9, .8), 'pop': ('firework-1', 0, .3, .9), 'pop2': ('firework-4', 0, .3, .9), 'crash': ('car_crash-1', 0, 1.5, .9), 'crash2': ('car_crash-2', 0, 1.5, .9),
     'splash': ('splash-3', .8, 1.5, .8), 'plop': ('splash-5', 0, .6, .8), 'door': ('doorClose_1', 0, .7, .6), 'horn': ('car_horn-1', 0, .5, .6), 'thud': ('impactSoft_heavy_001', 0, 1, .8),
+    'punch0': ('impactPunch_medium_000', 0, .6, .8), 'punch1': ('impactPunch_medium_002', 0, .6, .8), 'heavy': ('impactPunch_heavy_001', 0, .7, .9), 'swing': ('whoosh-2', 0, .2, .5), 'gasp0': ('gasp-1', 0, .7, .6), 'gasp1': ('gasp-2', 0, .7, .6),
+    'glass0': ('impactGlass_heavy_001', 0, 1, .7), 'glass1': ('impactGlass_heavy_003', 0, 1, .7), 'boom': ('lowFrequency_explosion_001', 0, 1.1, .97), 'boom2': ('explosionCrunch_002', 0, 1.3, .9),
     'dog': ('dog-1', 0, .4, .7), 'dog2': ('dog-3', 0, .4, .7), 'bird': ('bird-4', 0, 1.8, .6), 'bird2': ('bird-5', 0, 2.8, .6),
     **{f'hit{i}': (f'impactMetal_heavy_00{i}', 0, .5, .8) for i in range(3)},
     **{f'step{i}': (f'footstep_concrete_00{i}', 0, .3, .7) for i in range(5)}, **{f'grass{i}': (f'footstep_grass_00{i}', 0, .8, .7) for i in range(5)}}

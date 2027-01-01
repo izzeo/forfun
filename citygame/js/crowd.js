@@ -2,12 +2,14 @@
 // a shape, a picture and three movements in one file. Same calls as People.
 import * as THREE from '../vendor/three.module.min.js';
 import { contact } from './look.js';
+import { moves, fit, lead } from './moves.js';
 
 const BONES = 22, FOOT = [12, 20];
 const DIR = new URL('../models/people/', import.meta.url);
-const MILD = ['f_01', 'f_03', 'f_08', 'f_09', 'f_13', 'f_17', 'f_child_01', 'm_01', 'm_06', 'm_08', 'm_09', 'm_11', 'm_14', 'm_16', 'm_child_01'];
-const COLD = ['f_04', 'f_05', 'f_07', 'f_09', 'f_14', 'f_15', 'f_child_01', 'm_02', 'm_03', 'm_05', 'm_07', 'm_12', 'm_13', 'm_17', 'm_18', 'm_child_01'];
-const LOCAL = ['f_06', 'f_child_02'];      // Central Asia: scarves and long dresses are common
+// grown-ups only: there are fights and crashes in the game
+const MILD = ['f_01', 'f_03', 'f_08', 'f_09', 'f_13', 'f_17', 'm_01', 'm_06', 'm_08', 'm_09', 'm_11', 'm_14', 'm_16'];
+const COLD = ['f_04', 'f_05', 'f_07', 'f_09', 'f_14', 'f_15', 'm_02', 'm_03', 'm_05', 'm_07', 'm_12', 'm_13', 'm_17', 'm_18'];
+const LOCAL = ['f_06'];      // Central Asia: scarves and long dresses are common
 
 function choose({ lat = 40, lon = 0, date = new Date() }) {
   const month = date.getMonth(), winter = Math.abs(lat) > 25 && (lat > 0 ? month < 3 || month > 9 : month > 3 && month < 9);
@@ -25,7 +27,7 @@ export function invite(place) {
 
 // one file -> shape, picture, movements
 async function read(name) {
-  const r = await fetch(new URL(`${name}.bin`, DIR));
+  const more = moves().catch((e) => { console.warn(e.message); return null; }), r = await fetch(new URL(`${name}.bin`, DIR));
   if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
   const b = await r.arrayBuffer(), h = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, h))), base = 4 + h;
   const part = (k, T) => new T(b, base + head.at[k][0], head.at[k][1] / T.BYTES_PER_ELEMENT);
@@ -43,13 +45,16 @@ async function read(name) {
   }
   const pos = part('pos', Int16Array), ji = part('ji', Uint8Array);
   const feet = FOOT.map((f) => { const s = [0, 0, 0]; let n = 0; for (let i = 0; i < head.verts; i++) if (ji[i * 4] === f) { for (let k = 0; k < 3; k++) s[k] += pos[i * 3 + k] / 15000; n++; } return s.map((v) => v / Math.max(1, n)); });
+  const shared = await more; if (shared) Object.assign(clips, fit(shared, name));
+  clips.fast ||= clips.run;
+  for (const k of ['walk', 'run', 'fast']) clips[k].lead = lead(clips[k], feet[0]);
   const shape = (k) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(part('nor', Int8Array), 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(part('uv', Uint16Array), 2, true));
     g.setAttribute('ji', new THREE.BufferAttribute(ji, 4)); g.setAttribute('wi', new THREE.BufferAttribute(part('wi', Uint8Array), 4, true)); g.setIndex(new THREE.BufferAttribute(part(k, Uint16Array), 1));
     return g;
   };
-  return { clips, feet, map, near: shape('near'), far: shape('far') };
+  return { clips, hip: clips.run.hip, feet, map, near: shape('near'), far: shape('far') };
 }
 
 const POSE = `attribute vec4 ji, wi; attribute float row; uniform highp sampler2D tPose;
@@ -73,7 +78,7 @@ export class Crowd {
     this.n = n; this.scene = scene; this.kinds = []; this.ready = false; this.eye = new THREE.Vector3(); this.dir = new THREE.Vector3();
     this.data = new Float32Array(BONES * 3 * n * 4);
     this.tex = new THREE.DataTexture(this.data, BONES * 3, n, THREE.RGBAFormat, THREE.FloatType); this.pose = { value: this.tex };
-    this.who = Array.from({ length: n }, (_, i) => ({ kind: null, x: 0, z: 0, v: 0, step: Math.random(), rest: Math.random() * 9, size: i ? 0.95 + Math.random() * 0.1 : 1, tint: i ? 0.82 + Math.random() * 0.22 : 1, seen: false }));
+    this.who = Array.from({ length: n }, (_, i) => ({ kind: null, x: 0, z: 0, v: 0, step: Math.random(), rest: Math.random() * 9, size: i ? 0.95 + Math.random() * 0.1 : 1, tint: i ? 0.82 + Math.random() * 0.22 : 1, seen: false, acts: [] }));
     this.under = contact(n * 3); this.under.visible = false; scene.add(this.under);
     this.m = new THREE.Matrix4(); this.t = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.zero = new THREE.Matrix4().makeScale(0, 0, 0); this.c = new THREE.Color();
     for (let i = 0; i < n * 3; i++) this.under.setMatrixAt(i, this.zero);
@@ -104,23 +109,41 @@ export class Crowd {
     const ex = x - this.eye.x, ez = z - this.eye.z, far = Math.hypot(ex, ez);
     if (far > 170 || (far > 12 && ex * this.dir.x + ez * this.dir.z < 0)) { for (let j = 0; j < 3; j++) this.under.setMatrixAt(i * 3 + j, this.zero); return; }
     // how much of standing, walking and running there is in this moment
-    const { idle, walk, run } = k.clips, S = (a, b, v) => { v = Math.max(0, Math.min(1, (v - a) / (b - a))); return v * v * (3 - 2 * v); }, r = S(2.3, 4, w.v), still = 1 - S(0.1, 0.8, w.v);
-    const stride = (walk.stride * (0.72 + 0.28 * Math.min(1.7, w.v / 1.2))) * (1 - r) + run.stride * (0.7 + 0.3 * Math.min(1.2, w.v / 6)) * r;
+    const { idle, walk, run, fast } = k.clips, S = (a, b, v) => { v = Math.max(0, Math.min(1, (v - a) / (b - a))); return v * v * (3 - 2 * v); }, r = S(2.1, 3.1, w.v), s = S(4.6, 6.2, w.v), still = 1 - S(0.1, 0.8, w.v);
+    const stride = (walk.stride * (0.72 + 0.28 * Math.min(1.7, w.v / 1.2))) * (1 - r) + (run.stride * (0.72 + 0.28 * Math.min(1.5, w.v / 3.1)) * (1 - s) + fast.stride * s) * r;
     w.step = (w.step + (w.v * dt) / stride / w.size) % 1; w.rest = (w.rest + dt / idle.seconds) % 1;
     const row = i * BONES * 12, out = this.data; out.fill(0, row, row + BONES * 12);
-    for (const [c, a, at] of [[idle, still, w.rest], [walk, (1 - still) * (1 - r), w.step], [run, (1 - still) * r, w.step]]) {
+    // blows, falls and gestures lie over the walk; a new one grows while the old one fades
+    let base = 1; const acts = [];
+    for (let q = w.acts.length; q--;) {
+      const g = w.acts[q], top = q === w.acts.length - 1 && !g.off; g.t += dt * g.rate; if (top && !g.loop && !g.hold && g.t > g.c.seconds - 0.12) g.off = true;
+      const under = q < w.acts.length - 1, over = w.acts[q + 1];      // the one below waits at full weight until it is covered
+      if (under && !g.off && over.a >= 1) { w.acts.splice(q, 1); continue; } if (under && over.off) g.off = true;
+      if (!under || g.off) g.a = Math.max(0, Math.min(1, g.a + (g.off ? -dt / 0.22 : dt / g.grow))); if (g.a <= 0 && g.off) { w.acts.splice(q, 1); continue; }
+      const a = g.a * base; base -= a; acts.push([g.c, a, g.loop ? (g.t / g.c.seconds) % 1 : Math.min(g.t / g.c.seconds, 1), !g.loop]);
+    }
+    for (const [c, a, at, once] of [[idle, still * base, w.rest], [walk, (1 - still) * (1 - r) * base, (w.step + walk.lead) % 1], [run, (1 - still) * r * (1 - s) * base, (w.step + run.lead) % 1], [fast, (1 - still) * r * s * base, (w.step + fast.lead) % 1], ...acts]) {
       if (a < 0.002) continue;
-      const f = at * c.frames, f0 = Math.floor(f) % c.frames, u = f - Math.floor(f), A = f0 * BONES * 12, B = ((f0 + 1) % c.frames) * BONES * 12, a0 = a * (1 - u), a1 = a * u, m = c.m;
+      const f = at * (once ? c.frames - 1 : c.frames), f0 = Math.min(c.frames - 1, Math.floor(f)) , u = f - Math.floor(f), A = f0 * BONES * 12, B = (once ? Math.min(c.frames - 1, f0 + 1) : (f0 + 1) % c.frames) * BONES * 12, a0 = a * (1 - u), a1 = a * u, m = c.m;
       for (let j = 0; j < BONES * 12; j++) out[row + j] += m[A + j] * a0 + m[B + j] * a1;
     }
-    this.m.compose(this.v.set(x, y + fall * 0.16, z), this.q.setFromEuler(this.e.set(-fall * 1.5, yaw, 0)), this.s.setScalar(w.size));
+    if (k.hip) { const o = row, p = k.hip; fall = Math.max(0, Math.min(1, 1.25 - 1.25 * (out[o + 4] * p.x + out[o + 5] * p.y + out[o + 6] * p.z + out[o + 7]) / p.y)); }      // how low the body is
+    const tilt = k.hip ? 0 : fall;
+    this.m.compose(this.v.set(x, y + tilt * 0.16, z), this.q.setFromEuler(this.e.set(-tilt * 1.5, yaw, 0)), this.s.setScalar(w.size));
     const l = far < 14 ? k.near : k.far, n = l.n++; l.mesh.setMatrixAt(n, this.m); l.mesh.setColorAt(n, this.c.setScalar(w.tint)); l.row.array[n] = i;
     // soft dark under the body and under each foot
     const sn = Math.sin(yaw), cs = Math.cos(yaw), spot = (j, px, pz, a, b) => this.under.setMatrixAt(i * 3 + j, this.t.makeRotationY(yaw).scale(this.v.set(a, 1, b)).setPosition(px, y + 0.02, pz));
-    spot(0, x - sn * fall * 0.8, z - cs * fall * 0.8, 0.9, 0.75 + fall * 1.3);
+    spot(0, x - sn * fall * (k.hip ? 0.1 : 0.8), z - cs * fall * (k.hip ? 0.1 : 0.8), 0.9, 0.75 + fall * 1.3);
     FOOT.forEach((b, j) => { const o = row + b * 12, p = k.feet[j]; this.v.set(...p); const g = (q) => out[o + q * 4] * p[0] + out[o + q * 4 + 1] * p[1] + out[o + q * 4 + 2] * p[2] + out[o + q * 4 + 3], lx = g(0), ly = g(1), lz = g(2), up = Math.max(0, 1 - Math.max(0, ly - p[1]) * 4) * (1 - fall); spot(1 + j, x + (lx * cs + lz * sn) * w.size, z + (lz * cs - lx * sn) * w.size, 0.22 * up, 0.42 * up); });
   }
-  hide(i) { this.who[i].v = 0; for (let j = 0; j < 3; j++) this.under.setMatrixAt(i * 3 + j, this.zero); }
+  // starts a movement by name; null lets the person walk on. hold: stay in the last pose
+  play(i, name, { rate = 1, from = 0, hold = false, again = false, grow = 0.12 } = {}) {
+    const w = this.who[i], top = w.acts.at(-1); if (!name) { if (top) top.off = true; return; }
+    if (top && top.name === name && !top.off && !again) return;
+    const c = w.kind?.clips[name]; if (!c) return;
+    w.acts.push({ name, c, t: from, rate, hold, loop: c.loop, a: 0, grow, off: false }); if (w.acts.length > 3) w.acts.shift();
+  }
+  hide(i) { this.who[i].v = 0; this.who[i].acts.length = 0; for (let j = 0; j < 3; j++) this.under.setMatrixAt(i * 3 + j, this.zero); }
   flush() {
     this.tex.needsUpdate = true; this.under.instanceMatrix.needsUpdate = true;
     for (const k of this.kinds) for (const l of [k.near, k.far]) { l.mesh.count = l.n; l.mesh.visible = l.n > 0; l.mesh.instanceMatrix.needsUpdate = l.row.needsUpdate = true; l.mesh.instanceColor.needsUpdate = true; }

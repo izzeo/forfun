@@ -8,6 +8,9 @@ import { U } from './look.js';
 import { People } from './people.js';
 import { Crowd, invite } from './crowd.js';
 import { newMotor, runMotor, squeal } from './motor.js';
+import { Fight, RISE } from './fight.js';
+import { crush, limp, smoulder, fresh } from './damage.js';
+import { Fx } from './fx.js';
 import { STATIONS } from './sound.js';
 import { buildCity, Cars, makeStage } from './scene.js';
 
@@ -91,7 +94,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const nearestCar = () => {
     let best = null, bd = REACH;
     for (const c of cars) {
-      if (Math.abs(c.y - me.y) > 2) continue;
+      if (Math.abs(c.y - me.y) > 2 || c.dmg?.wreck) continue;
       const s = { ax: c.x - Math.sin(c.yaw) * 2, az: c.z - Math.cos(c.yaw) * 2, bx: c.x + Math.sin(c.yaw) * 2, bz: c.z + Math.cos(c.yaw) * 2 };
       const [x, z] = closest(s, me.x, me.z), d = Math.hypot(me.x - x, me.z - z);
       if (d < bd) { bd = d; best = c; }
@@ -106,8 +109,10 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     Object.assign(motor, newMotor());
   };
   input.onAct = () => {
+    if (me.down > 0) return;
     if (!me.car) {
       const c = nearestCar();
+      if (c?.dmg?.hp <= 0) { toast('Эта машина разбита'); return; }
       if (c) { setCar(c); idleLook = 9; sound?.enter(); sound?.radioOn(c); }
       return;
     }
@@ -125,7 +130,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     toast('Здесь не выйти, отъезжайте от стены');
   };
 
-  let shownPlace = null;
+  let shownPlace = null, shownHp = 100; const hpEl = $('#hp');
   // ---- map in the corner, drawn once
   const mini = $('#mini'), mg = mini.getContext('2d'), plan = document.createElement('canvas'), K = 1.5;
   plan.width = plan.height = HALF * 2 * K;
@@ -158,6 +163,35 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     mg.beginPath(); mg.moveTo(0, -15); mg.lineTo(11, 12); mg.lineTo(0, 6); mg.lineTo(-11, 12); mg.closePath(); mg.stroke(); mg.fill();
   };
 
+  // ---- fights and crashes
+  const fx = new Fx(scene, (x, z, y) => world.floor(x, z, y), carView.kinds[0].parts.filter((p) => p.wheel).map((p) => [p.mesh.geometry, p.mesh.material])), who = (p) => (p === me ? 0 : peds.indexOf(p) + 1); let shake = 0;
+  const colour = (c) => carView.paint[cars.indexOf(c)].getHex();
+  const wound = (c, v, k, strength) => {      // k: the struck point from the middle of the car
+    const h = crush(c, v, k[0], k[1], strength); if (!h) return;
+    fx.crash(c, h, c.x + k[0], c.z + k[1], colour(c)); if (h.glass) sound?.glass(c);
+    if (c === me.car) shake = Math.max(shake, h.hard * 0.5);
+  };
+  const fight = new Fight(me, peds, { play: (p, name, o) => people.play(who(p), name, o), sound: (n, at) => sound?.fight(n, at), tell: (t) => toast(t, 3),
+    car: (c, b) => { const dx = me.x - c.x, dz = me.z - c.z, l = Math.hypot(dx, dz) || 1; sound?.hit(4); wound(c, 5.5, [(dx / l) * 1.2, (dz / l) * 1.2]); } });
+  input.onHit = () => { if (!me.car) fight.swing(cars); };
+  const leave = (c) => {      // thrown out of a burning car
+    setCar(null); sound?.leave(); Object.assign(me, { x: c.x + Math.cos(c.yaw) * 2.2, z: c.z - Math.sin(c.yaw) * 2.2, y: c.y }); world.push(me, 0.36);
+  };
+  const boom = (c) => {
+    fx.blast(c, colour(c)); sound?.boom(c); c.vy = 5.5; c.y += 0.1; if (c === me.car) leave(c);
+    shake = Math.max(shake, 1.2 * Math.max(0, 1 - Math.hypot(c.x - me.x, c.z - me.z) / 40)); navigator.vibrate?.(200);
+    for (const q of cars) if (q !== c) { const dx = q.x - c.x, dz = q.z - c.z, d = Math.hypot(dx, dz); if (d < 9) { wound(q, 24 * (1 - d / 10), [-dx / d * 1.5, -dz / d * 1.5]); q.vx += (dx / d) * (9 - d); q.vz += (dz / d) * (9 - d); } }
+    for (const p of [me, ...peds]) { if (p === me ? me.car : !p.alive) continue; const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz); if (d < 8) { fight.fell(p, dx, dz, 9 - d, 3, 5 - d * 0.5); if (p === me) me.hp = Math.max(10, me.hp - 90 * (1 - d / 9)); } }
+    fight.alarm(c.x, c.z, 45, c);
+  };
+  const ruin = (dt) => {
+    for (const c of cars) {
+      if (!c.dmg) continue;
+      const e = smoulder(c, dt); if (e === 'boom') boom(c); else if (e === 'fire') { toast(c === me.car ? 'Машина горит, выходите!' : 'Машина горит, отойдите!', 4); fight.alarm(c.x, c.z, 20, c); }
+      if (c.dmg.wreck && c.dmg.dead > 40 && Math.hypot(c.x - me.x, c.z - me.z) > 90) c.dmg = null;      // a new car stands there when nobody looks
+    }
+  };
+
   // ---- one step of the simulation
   const trail = []; let trailT = 0, quiet = 0, wasWet = false, foot = 0;
   const bang = (v) => { if (v > 1.5 && quiet <= 0) { quiet = 0.22; sound?.hit(v); } };
@@ -165,12 +199,14 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const onGrass = (x, z, y) => { if (world.deck(x, z, y) !== null || !greens.some((a) => inRing(x, z, a.ring))) return false; const s = world.street(x, z, 12); return !s || Math.hypot(s.x - x, s.z - z) > s.road.width / 2; };
   function step(dt) {
     if (me.car) {
-      const imp = stepCar(me.car, input.car(), dt, world);
+      const ctl = input.car(), [power, pull] = limp(me.car), moving = Math.min(1, Math.abs(carSpeed(me.car)) / 5);
+      const imp = stepCar(me.car, { ...ctl, gas: ctl.gas > 0 || Math.abs(carSpeed(me.car)) < 1 ? ctl.gas * power : ctl.gas, steer: Math.max(-1, Math.min(1, ctl.steer + pull * moving)) }, dt, world);
+      if (me.car.knock) wound(me.car, imp, me.car.knock);
       if (imp > 7) navigator.vibrate?.(60);
       bang(imp);
       me.x = me.car.x; me.z = me.car.z; me.y = me.car.y; me.vx = me.car.vx; me.vz = me.car.vz;
     } else {
-      const [ix, iy] = input.axis(), l = Math.min(1, Math.hypot(ix, iy));
+      const held = fight.busy, [ix, iy] = held ? [0, 0] : input.axis(), l = Math.min(1, Math.hypot(ix, iy));
       const run = input.has('ShiftLeft', 'ShiftRight') || input.held.has('run');
       const v = l < 0.12 ? 0 : (run ? 7.2 : 1.6 + l * 2.2);
       let tx = 0, tz = 0;
@@ -179,10 +215,11 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
         tx = dx * v; tz = dz * v;
         me.yaw = turnTo(me.yaw, Math.atan2(dx, dz), Math.min(1, dt * 12));
       }
-      const k = Math.min(1, dt * 10);
+      const k = Math.min(1, dt * (me.down > 0 ? (me.vy ? 0.4 : 2.5) : held ? 6 : 10));
       me.vx += (tx - me.vx) * k; me.vz += (tz - me.vz) * k;
       me.x += me.vx * dt; me.z += me.vz * dt;
       world.push(me, 0.36);
+      if (me.vy > 0) me.y += me.vy * dt;
       for (const c of cars) {     // cannot walk through cars
         if (Math.abs(c.y - me.y) > 2) continue;
         const s = { ax: c.x - Math.sin(c.yaw) * 1.25, az: c.z - Math.cos(c.yaw) * 1.25, bx: c.x + Math.sin(c.yaw) * 1.25, bz: c.z + Math.cos(c.yaw) * 1.25 };
@@ -198,7 +235,8 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       const k = Math.exp(-1.2 * dt); c.vx *= k; c.vz *= k;
       if (Math.hypot(c.vx, c.vz) < 0.05) c.vx = c.vz = 0;
     }
-    { const v = collideCars(cars); if (me.car) bang(v); }
+    { const v = collideCars(cars, (a, b, v, p, q) => { if (v > 3.2) { wound(a, v, p, 1.5); wound(b, v, q, 1.5); } }); if (me.car || v > 2) bang(v); }
+    fight.step(dt); ruin(dt);
     quiet -= dt;
     for (const c of cars) if (c === me.car || c.vx || c.vz || c.vy) world.settle(c, dt);
     const o = me.car || me;
@@ -217,7 +255,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
 
   // people think at half the rate
   function stepPeople(dt) {
-    const moving = cars.filter((c) => Math.hypot(c.vx, c.vz) > 2);
+    const moving = cars.filter((c) => Math.hypot(c.vx, c.vz) > 2 && !(c.vy > 0));
     for (const p of peds) {
       const d = p.alive ? Math.hypot(p.x - me.x, p.z - me.z) : 1e9;
       if (d > 190) { placePed(p, world, me, 60, 150); continue; }
@@ -230,7 +268,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
         const s = { ax: c.x - Math.sin(c.yaw) * 1.3, az: c.z - Math.cos(c.yaw) * 1.3, bx: c.x + Math.sin(c.yaw) * 1.3, bz: c.z + Math.cos(c.yaw) * 1.3 };
         const [x, z] = closest(s, p.x, p.z);
         if (Math.hypot(p.x - x, p.z - z) > 1.25 || Math.abs(p.y - c.y) > 2) continue;
-        p.down = 4 + Math.random() * 2; p.vx = c.vx * 0.8; p.vz = c.vz * 0.8; p.fall = 0;
+        const v = Math.hypot(c.vx, c.vz); fight.fell(p, c.vx, c.vz, v * 0.85, 1.5 + Math.random() * 2 + v * 0.06, Math.min(5.5, v * 0.28)); p.hp = 60; p.foe = null; p.fall = 0; if (v > 7) { p.brave = false; wound(c, 3.4 + v * 0.1, [Math.sin(c.yaw) * 2, Math.cos(c.yaw) * 2], 0.4); } fight.alarm(p.x, p.z, 18, c);
         c.vx *= 0.9; c.vz *= 0.9;
         if (c === me.car) navigator.vibrate?.(40);
         sound?.play('thud', 0.7, { x: p.x, z: p.z });
@@ -240,7 +278,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       if (d < 9 && !me.car && p.down <= 0 && p.speed > 0.3 && Math.floor(p.phase / Math.PI) !== f0) sound?.step(false, 0.45, { x: p.x, z: p.z });
       const sp = p.speed || 0;
       p.amp = (p.amp || 0) + ((p.down > 0 ? 0.12 : sp > 0.15 ? Math.min(0.9, 0.24 + sp * 0.16) : 0) - (p.amp || 0)) * Math.min(1, dt * 8);
-      const lying = p.down > 0.8 ? 1 : 0;
+      const lying = p.down > RISE * 0.6 ? 1 : 0;
       p.fall = (p.fall || 0) + (lying - (p.fall || 0)) * Math.min(1, dt * 7);
     }
   }
@@ -270,6 +308,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     pos.set(me.x + (ex - me.x) * t, h + (ey - h) * t, me.z + (ez - me.z) * t);
     pos.y = Math.max(pos.y, H(pos.x, pos.z) + 0.3);
     camera.position.copy(pos);
+    if (shake > 0.01) { camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.4; shake *= Math.exp(-5 * dt); }
     camera.lookAt(look.set(me.x, h + (c ? 0.2 : 0.1), me.z));
   }
 
@@ -298,14 +337,16 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   let last = performance.now(), acc = 0, tick = 0;
   function draw(dt = 0) {
     people.begin?.(camera, dt);
-    if (me.car) people.hide(0); else people.set(0, me.x, me.y, me.z, me.yaw, me.phase, me.amp);
+    if (me.car) people.hide(0); else people.set(0, me.x, me.y, me.z, me.yaw, me.phase, me.amp, me.down > RISE * 0.6 ? 1 : 0);
     peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, p.y, p.z, p.yaw, p.phase, p.amp || 0, p.fall || 0) : people.hide(i + 1)));
     people.flush();
     // flames go with the cracks of the exhaust: shifts at full throttle, foot off the gas at high revs
     const mine = me.car ? cars.indexOf(me.car) : -1, v = me.car ? carSpeed(me.car) : 0;
     const ctl = me.car && input.car();
-    if (mine < 0) carView.fire.visible = false; else if (runMotor(motor, v, ctl.gas, dt) && !me.car.soaked) { carView.burn = 0.3; sound?.pop(); }
-    sound?.update(dt, { x: me.x, z: me.z, yaw: camYaw, car: me.car, motor, skid: me.car ? squeal(me.car, ctl.hand, ctl.gas) : 0, wet: !!U.uWet.value, soaked: !!me.car?.soaked, air });
+    if (mine < 0) carView.fire.visible = false; else if (runMotor(motor, v, ctl.gas, dt) && !me.car.soaked && !(me.car.dmg?.hp <= 0)) { carView.burn = 0.3; sound?.pop(); }
+    sound?.update(dt, { x: me.x, z: me.z, yaw: camYaw, car: me.car, motor, skid: me.car ? squeal(me.car, ctl.hand, ctl.gas) : 0, wet: !!U.uWet.value, soaked: !!me.car?.soaked, dead: me.car?.dmg?.hp <= 0, fire: cars.reduce((s, c) => (c.dmg?.hp <= 0 && !(c.dmg.dead > 14) ? Math.max(s, 1 - Math.hypot(c.x - me.x, c.z - me.z) / 35) : s), 0), air });
+    for (const c of cars) if (c.dmg) fx.trail(c, dt);
+    fx.update(dt, 0.25 + 0.75 * (1 - Math.min(1, U.uGlow.value)));
     carView.mine = mine; carView.burn = Math.max(0, carView.burn - dt);
     carView.begin(camera); cars.forEach((c, i) => carView.set(i, c, world)); carView.flush();
     light(me.x, me.y, me.z, me.car, dt);
@@ -325,6 +366,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     if (toastT > 0 && (toastT -= dt) <= 0) msg.classList.remove('on');
     if (tick % 4 < 2) drawMini(me.x, me.z, camYaw);
     if (me.car) speedEl.textContent = Math.round(Math.abs(carSpeed(me.car)) * 3.6);
+    { const h = me.car ? me.car.dmg?.hp ?? 100 : me.hp, k = Math.round(h); if (k !== shownHp) { shownHp = k; hpEl.classList.toggle('on', k < 100); hpEl.classList.toggle('low', k < 35); hpEl.firstElementChild.style.width = k + '%'; } }
     act.classList.toggle('off', !me.car && !nearestCar());
   }
   setInterval(() => {
@@ -345,6 +387,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null); listen();
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, fx, wound, boom };
   return state;
 }

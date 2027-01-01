@@ -65,6 +65,38 @@ const PANELS = `
     // air intakes in the front bumper
     if (c.z > 1.7) { float hole = smoothstep(0.0, e, 0.05 - abs(c.y - 0.335)) * max(smoothstep(0.0, e, 0.3 - ax), smoothstep(0.0, e, ax - 0.37) * smoothstep(0.0, e, 0.72 - ax)); float s = abs(fract(c.y / 0.022) - 0.5); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006 + 0.02 * step(0.36, s)), hole); } }`;
 
+// Dents: the body gives way where it was struck, the bonnet folds, glass cracks, a burnt car is black.
+// hurt: front, back, right, left; wear: soot, lamps out
+const CRUMPLE = `attribute vec4 hurt; attribute vec2 wear; varying vec2 vWear; varying float vHurt, vDent;
+  float crease(vec3 p) { return sin(p.x * 7.3 + p.z * 4.1) * sin(p.y * 9.7 + p.x * 3.3) * 0.5 + sin(p.z * 13.0 + p.x * 11.0) * 0.3 + sin(p.y * 17.0 + p.z * 5.0) * 0.2; }
+  vec3 crumple(vec3 p) {
+    float f = smoothstep(0.5, 2.1, p.z) * hurt.x, b = smoothstep(0.7, 2.1, -p.z) * hurt.y, m = 1.0 - smoothstep(0.9, 1.8, abs(p.z)), r = smoothstep(0.2, 0.9, p.x) * hurt.z * m, l = smoothstep(0.2, 0.9, -p.x) * hurt.w * m, n = crease(p), mid = 1.0 - 0.45 * abs(p.x);
+    p.z += b * (0.5 + 0.22 * n) - f * (0.58 + 0.24 * n); p.y += f * smoothstep(0.5, 0.8, p.y) * mid * (0.06 + 0.26 * abs(sin(p.z * 4.6))) + b * smoothstep(0.55, 0.9, p.y) * mid * 0.16 * abs(sin(p.z * 5.5));
+    p.x += (l - r) * (0.24 + 0.12 * n) + (f + b) * 0.05 * n; p.y += (r + l) * 0.05 * n - smoothstep(0.95, 1.25, p.y) * (0.16 + 0.07 * n) * max(wear.x, (r + l) * 0.5);
+    return p; }`;
+function hurtable(m, body) {
+  const was = m.onBeforeCompile, key = m.customProgramCacheKey;
+  m.customProgramCacheKey = () => `${key.call(m)}-hurt-${body}`;
+  m.onBeforeCompile = (s, r) => {
+    was.call(m, s, r);
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\n${CRUMPLE}`)
+      .replace('#include <begin_vertex>', 'vWear = wear; vHurt = max(max(hurt.x, hurt.y), max(hurt.z, hurt.w)); vec3 transformed = vHurt + wear.x > 0.0 ? crumple(position) : position; vDent = length(transformed - position);')
+      .replace('#include <beginnormal_vertex>', `vec3 objectNormal = normal;
+        if (hurt.x + hurt.y + hurt.z + hurt.w > 0.0) { vec3 t = normalize(cross(normal, vec3(0.31, 0.9, 0.2))), u = cross(normal, t), o = crumple(position), n = cross(crumple(position + t * 0.04) - o, crumple(position + u * 0.04) - o); objectNormal = normalize(dot(n, normal) < 0.0 ? -n : n); }`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vWear; varying float vHurt, vDent;')
+      .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
+        ${body ? `{ vec3 p = vCab.xyz; float n = sin(p.x * 41.0 + sin(p.z * 23.0) * 2.0) * sin(p.y * 37.0 + sin(p.x * 19.0) * 2.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.068, 0.066), (1.0 - win) * smoothstep(0.12, 0.35, vDent) * smoothstep(0.5, 0.75, n) * 0.75);      // paint comes off the folds
+          if (win > 0.5 && vHurt > 0.22 && p.y > 0.85) { vec2 g = vec2(p.x + p.z, p.y * 1.5) + vec2(0.35, 0.1), q = (fract(g / 0.95) - 0.5) * 0.95; float a = atan(q.y, q.x) + sin(length(q) * 9.0) * 0.12, r = length(q), w = length(fwidth(p.xy + p.zz)), k = min(abs(sin(a * 5.5)) * r / 5.5, abs(sin(r * 15.0 + sin(a * 5.5) * 0.9)) / 15.0 + 0.004 * r);
+            win = vHurt > 0.7 ? 0.0 : win; diffuseColor.rgb = vHurt > 0.7 ? vec3(0.004) : diffuseColor.rgb; emit += vHurt > 0.7 ? vec3(0.0) : vec3(0.16, 0.18, 0.19) * (1.0 - smoothstep(0.002, 0.004 + w, k)) * min(1.0, 0.006 / (w + 0.002)) * smoothstep(0.6, 0.1, r) * (0.15 + uSunDir.y); }
+          emit *= (1.0 - vWear.y) * (1.0 - vWear.x); }` : 'diffuseColor.rgb *= 1.0 - vWear.y;'}
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.011, 0.01), vWear.x * 0.97);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.95, vWear.x);')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= 1.0 - vWear.x;\n#endif\nmaterial.specularColor *= 1.0 - 0.8 * vWear.x;');
+  };
+  return m;
+}
+
 // fine: the full model; otherwise a light one for cars far away
 let MATS = null;
 export function carParts(fine = true) {
@@ -120,6 +152,7 @@ export function carParts(fine = true) {
   const number = () => texture(canvas(256, 64, (g) => { g.fillStyle = '#f3f3ee'; g.fillRect(0, 0, 256, 64); g.strokeStyle = '#222'; g.lineWidth = 4; g.strokeRect(4, 4, 248, 56); g.fillStyle = '#1a1a1a'; g.font = '700 42px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('777 МР 01', 128, 35); }), true, false);
   const M = (MATS ??= { paint: coat(PANELS), cabin: coat(WINDOWS), trim: plain(0x131416), chrome: metal(0xd8dadd, 0.12), plate: dress(new THREE.MeshLambertMaterial({ map: number() }), { mark: true }), front: light(6.5, 6.1, 5.2),
     lens: dress(new THREE.MeshPhysicalMaterial({ color: 0x8a9096, roughness: 0.08, metalness: 0.6, clearcoat: 1, clearcoatRoughness: 0.02 }), { mark: true }), tyre: plain(0x1a1a1b), rim: metal(0xb4b9be, 0.25), disc: metal(0x6e7174, 0.45), barrel: plain(0x0c0c0d) });
+  for (const [k, m] of Object.entries(M)) if (!m.userData.hurt && !['tyre', 'rim', 'disc', 'barrel'].includes(k)) { m.userData.hurt = true; hurtable(m, k === 'paint' || k === 'cabin'); }
   return [
     { geo: body, mat: M.paint, tint: true, shadow: true }, { geo: cabin, mat: M.cabin, tint: true, shadow: true }, { geo: trim, mat: M.trim, shadow: fine }, { geo: front, mat: M.front },
     { geo: tyre, mat: M.tyre, wheel: true, shadow: fine }, { geo: rim, mat: M.rim, wheel: true },

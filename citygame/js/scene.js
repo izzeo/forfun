@@ -10,7 +10,7 @@ import { Camera2 } from './post.js';
 import { Car, carParts } from './car.js';
 import { plant } from './trees.js';
 import { faithWalls, faithTop } from './faith.js';
-import { U, unfilm, dress, makeSky, hazy, canvas, texture, noise, leafShade, contact } from './look.js';
+import { U, unfilm, dress, makeSky, hazy, canvas, texture, noise, leafShade, contact, blot } from './look.js';
 import { sunAt, moodAt, Quality } from './light.js';
 
 const C = (h) => new THREE.Color(h);
@@ -457,7 +457,7 @@ function buildLamps(city, world, scene) {
   if (!spots.length) return;
   const n = spots.length, pole = new THREE.CylinderGeometry(0.05, 0.09, 6.4, 6).translate(0, 3.2, 0), arm = new THREE.BoxGeometry(1.7, 0.07, 0.07).translate(0.8, 6.4, 0), head = new THREE.BoxGeometry(0.62, 0.1, 0.24).translate(1.6, 6.36, 0);
   const metal = new THREE.MeshLambertMaterial({ color: 0x6f767a }), bulb = new THREE.MeshBasicMaterial({ color: 0xffe2ae, toneMapped: false });
-  const spot = texture(canvas(128, 128, (g) => { const q = g.createRadialGradient(64, 64, 0, 64, 64, 64); q.addColorStop(0, 'rgba(255,205,130,.95)'); q.addColorStop(0.4, 'rgba(255,190,110,.42)'); q.addColorStop(1, 'rgba(255,180,90,0)'); g.fillStyle = q; g.fillRect(0, 0, 128, 128); }), true, false);
+  const spot = blot(128, [254, 192, 112], [[0, 0.95], [0.4, 0.42], [1, 0]]);
   const pool = new THREE.MeshBasicMaterial({ map: spot, transparent: true, ...KEEP, blendDst: THREE.OneFactor, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -60, fog: false, toneMapped: false });
   const o = new THREE.Object3D(), v = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), at = world.relief;
   const M = [[pole, metal], [arm, metal], [head, bulb], [new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2), pool]].map(([g, m]) => { const q = new THREE.InstancedMesh(g, m, n); q.frustumCulled = false; scene.add(q); return q; });
@@ -584,14 +584,16 @@ export class Cars {
       const mesh = new THREE.InstancedMesh(geo, mat, wheel ? n * 4 : n);
       mesh.frustumCulled = false; mesh.castShadow = shadow;
       if (tint) mesh.setColorAt(0, C(0xffffff));
+      let hurt = null, wear = null;
+      if (!wheel) { hurt = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); wear = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); geo.setAttribute('hurt', hurt); geo.setAttribute('wear', wear); }
       scene.add(mesh);
-      return { mesh, tint, wheel };
+      return { mesh, tint, wheel, hurt, wear };
     }) }));
     scene.userData.air = (t) => { for (const { parts } of this.kinds) for (const { mesh: { material: m } } of parts) if (m.isMeshStandardMaterial) m.envMap = t; };
     this.under = contact(n); scene.add(this.under);
     this.fire = fire(scene); this.burn = 0;
     this.paint = Array.from({ length: n }, (_, i) => C(PAINT[i % PAINT.length]));
-    this.m = new THREE.Matrix4(); this.w = new THREE.Matrix4(); this.e = new THREE.Euler();
+    this.m = new THREE.Matrix4(); this.w = new THREE.Matrix4(); this.e = new THREE.Euler(); this.none = new THREE.Matrix4().makeScale(0, 0, 0);
   }
   // only cars that can be seen are drawn: call begin, then set for each, then flush
   begin(camera) { for (const k of this.kinds) k.n = 0; this.dark = 0; this.eye = camera.position; this.dir = camera.getWorldDirection(this.dir || new THREE.Vector3()); }
@@ -604,16 +606,18 @@ export class Cars {
     this.e.set(Math.atan2(b - f, 2.7), c.yaw, Math.atan2(at(0, 0.8) - at(0, -0.8), 1.6), 'YXZ');
     this.m.makeRotationFromEuler(this.e).setPosition(c.x, (f + b) / 2, c.z);
     this.under.setMatrixAt(this.dark++, this.w.makeScale(2.5, 1, 5.3).setPosition(0, 0.03, 0).premultiply(this.m));
-    for (const p of parts) if (!p.wheel) { p.mesh.setMatrixAt(k, this.m); if (p.tint) p.mesh.setColorAt(k, this.paint[i]); }
+    const D = c.dmg, lost = D ? D.wheels.map((w) => !w) : null;
+    if (lost) { const r = (lost[2] + lost[3] - lost[0] - lost[1]) * -0.045, q = (lost[1] + lost[3] - lost[0] - lost[2]) * 0.07; if (r || q || lost.some(Boolean)) this.m.multiply(this.w.makeRotationFromEuler(this.e.set(r, 0, q))).multiply(this.w.makeTranslation(0, -0.05 * lost.filter(Boolean).length, 0)); }      // leans on the lost wheel
+    for (const p of parts) if (!p.wheel) { if (D) { p.hurt.setXYZW(k, D.front, D.back, D.right, D.left); p.wear.setXY(k, D.wreck ? 1 : 0, D.hp <= 0 || D.front > 0.8 ? 1 : 0); } else { p.hurt.setXYZW(k, 0, 0, 0, 0); p.wear.setXY(k, 0, 0); } p.mesh.setMatrixAt(k, this.m); if (p.tint) p.mesh.setColorAt(k, this.paint[i]); }
     if (i === this.mine) { this.fire.visible = this.burn > 0; if (this.burn > 0) { const s = 0.5 + Math.random() * 0.7; this.fire.matrix.copy(this.m).multiply(this.w.makeScale(1, 1, s * Math.min(1, this.burn * 4)).setPosition(0, 0, -2.06)); } }
-    let q = k * 4;
+    let q = k * 4, wi = 0;
     for (const z of [Car.axle, -Car.axle]) for (const x of [Car.track, -Car.track]) {
       this.w.makeRotationFromEuler(this.e.set(x > 0 ? c.spin : -c.spin, (z > 0 ? -c.steer * 0.5 : 0) + (x > 0 ? 0 : Math.PI), 0, 'YXZ')).setPosition(x, Car.wheel, z).premultiply(this.m);
-      for (const p of parts) if (p.wheel) p.mesh.setMatrixAt(q, this.w);
-      q++;
+      for (const p of parts) if (p.wheel) p.mesh.setMatrixAt(q, lost?.[wi] ? this.none : this.w);
+      q++; wi++;
     }
   }
-  flush() { this.under.count = this.dark; this.under.instanceMatrix.needsUpdate = true; for (const { n, parts } of this.kinds) for (const { mesh, tint, wheel } of parts) { mesh.count = n * (wheel ? 4 : 1); mesh.instanceMatrix.needsUpdate = true; if (tint) mesh.instanceColor.needsUpdate = true; } }
+  flush() { this.under.count = this.dark; this.under.instanceMatrix.needsUpdate = true; for (const { n, parts } of this.kinds) for (const { mesh, tint, wheel, hurt, wear } of parts) { if (hurt) hurt.needsUpdate = wear.needsUpdate = true; mesh.count = n * (wheel ? 4 : 1); mesh.instanceMatrix.needsUpdate = true; if (tint) mesh.instanceColor.needsUpdate = true; } }
 }
 
 // ------------------------------------------------------------------ stage
@@ -690,7 +694,7 @@ export function makeStage(view) {
     if (k !== cell) { cell = k; scene.userData.trees?.(x, z, LEVELS[quality.level].near); }
     if (beam.visible) {
       const sn = car ? Math.sin(car.yaw) : 0, cs = car ? Math.cos(car.yaw) : 0;
-      beam.intensity = car ? U.uGlow.value * 170 : 0;
+      beam.intensity = car && !(car.dmg && (car.dmg.hp <= 0 || car.dmg.front > 0.8)) ? U.uGlow.value * 170 : 0;
       beam.position.set(x + sn * 1.9, y + 0.85, z + cs * 1.9); beam.target.position.set(x + sn * 16, y - 0.4, z + cs * 16);
     }
     x = Math.round(x / 4) * 4; z = Math.round(z / 4) * 4; y = Math.round(y / 4) * 4;

@@ -63,8 +63,8 @@ function shapes() {
 const pick = (l) => l[Math.floor(Math.random() * l.length)], chance = (p) => Math.random() < p;
 // what one person looks like: colours by part; a part that is not named is not drawn
 function dressUp({ winter, local }) {
-  const woman = chance(0.5), skin = C(pick(SKIN)), hair = C(pick(HAIR)), top = C(pick(SHIRT)), leg = C(pick(LEGS)), coat = C(pick(COAT)), child = chance(0.12);
-  const look = { woman, size: child ? 0.68 + Math.random() * 0.14 : (woman ? 0.94 : 1.0) * (0.95 + Math.random() * 0.1), wide: child ? 0.95 : (woman ? 0.92 : 1) * (0.94 + Math.random() * 0.16) };
+  const woman = chance(0.5), skin = C(pick(SKIN)), hair = C(pick(HAIR)), top = C(pick(SHIRT)), leg = C(pick(LEGS)), coat = C(pick(COAT));
+  const look = { woman, size: (woman ? 0.94 : 1.0) * (0.95 + Math.random() * 0.1), wide: (woman ? 0.92 : 1) * (0.94 + Math.random() * 0.16) };
   const p = { hips: leg, thigh: leg, shin: leg, shoe: C(pick(SHOE)), torso: top, arm: top, fore: chance(0.55) || winter ? top : skin, hand: skin, neck: skin, head: skin };
   if (woman && chance(local ? 0.65 : 0.25)) {
     p.dress = C(pick(BRIGHT)); p.arm = p.fore = p.dress.clone(); delete p.torso;
@@ -75,7 +75,7 @@ function dressUp({ winter, local }) {
   else {
     p.short = hair;
     if (winter && chance(0.4)) { p.beanie = C(pick(COAT)); } else if (local && chance(0.22)) p.cap = C(0x3a3a44);
-    if (!child && chance(0.28)) p.beard = hair;
+    if (chance(0.28)) p.beard = hair;
   }
   if (chance(0.16)) p.pack = C(pick(COAT)); else if (chance(woman ? 0.4 : 0.12)) p.bag = C(pick([...COAT, ...BRIGHT]));
   return { ...look, p };
@@ -134,6 +134,7 @@ export class People {
     spot(0, x - sn * fall * 0.75, z - cs * fall * 0.75, 0.95 * l.size, (0.8 + fall * 1.3) * l.size);
     ['footL', 'footR'].forEach((f, k) => { const q = J[f].elements, up = Math.max(0, 1 - Math.max(0, q[13] - y - 0.07 * l.size) * 4) * (1 - fall); spot(1 + k, q[12] + sn * 0.045, q[14] + cs * 0.045, 0.24 * up, 0.44 * up); });
   }
+  play() { /* the spare people only walk */ }
   hide(i) { for (const p of this.parts) if (p.slot[i] >= 0) p.mesh.setMatrixAt(p.slot[i], this.zero); for (let k = 0; k < 3; k++) this.under.setMatrixAt(i * 3 + k, this.zero); }
   flush() { for (const p of this.parts) p.mesh.instanceMatrix.needsUpdate = true; this.under.instanceMatrix.needsUpdate = true; }
 }

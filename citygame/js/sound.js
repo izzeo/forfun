@@ -1,8 +1,8 @@
 // Everything one hears: engine, tyres, steps, the city around, car radio. Recordings in sounds/, sources in credits.html.
 import { onAir } from './motor.js';
 
-const LOOPS = { skid: 1.9, city: 9, cars: 12.6, birds: 12.6, night: 9.9, river: 7.3, wind: 12.6 }, PAD = 0.25;      // seconds, as cut by tools/sounds.py
-const SHOTS = ['start', 'pop', 'pop2', 'crash', 'crash2', 'splash', 'plop', 'door', 'horn', 'thud', 'dog', 'dog2', 'bird', 'bird2', 'hit0', 'hit1', 'hit2',
+const LOOPS = { skid: 1.9, city: 9, cars: 12.6, birds: 12.6, night: 9.9, fire: 9, river: 7.3, wind: 12.6 }, PAD = 0.25;      // seconds, as cut by tools/sounds.py
+const SHOTS = ['start', 'pop', 'pop2', 'crash', 'crash2', 'splash', 'plop', 'door', 'horn', 'thud', 'punch0', 'punch1', 'heavy', 'swing', 'gasp0', 'gasp1', 'glass0', 'glass1', 'boom', 'boom2', 'dog', 'dog2', 'bird', 'bird2', 'hit0', 'hit1', 'hit2',
   ...[0, 1, 2, 3, 4].flatMap((i) => [`step${i}`, `grass${i}`])];
 const song = (file, title, by, long) => ({ file, title, by, long });
 export const STATIONS = [
@@ -125,16 +125,19 @@ export class Sound {
   pop() { this.play(pick('pop', 'pop', 'pop2'), 0.35 + Math.random() * 0.35, { rate: 0.75 + Math.random() * 0.5, tone: 2600 }); }
   hit(v) { if (v > 9) this.play(pick('crash', 'crash2'), clamp(v / 18, 0.4, 1)); if (v > 1.5) this.play(pick('hit0', 'hit1', 'hit2'), clamp(v / 12, 0.12, 0.9), { rate: 0.6 + Math.random() * 0.25 }); }
 
+  fight(what, at) { this.play(what === 'punch' ? pick('punch0', 'punch1') : what === 'gasp' ? pick('gasp0', 'gasp1') : what, { swing: 0.4, gasp: 0.45 }[what] ?? 0.9, { rate: 0.9 + Math.random() * 0.2, x: at.x, z: at.z, far: 26 }); }
+  glass(at) { this.play(pick('glass0', 'glass1'), 0.6, { x: at.x, z: at.z, far: 45 }); }
+  boom(at) { this.play('boom', 1.5, { x: at.x, z: at.z, far: 260 }); this.play('boom2', 1, { x: at.x, z: at.z, far: 200, rate: 0.7 }); }
   enter() { this.play('door', 0.6); this.play('start', 0.42); this.cold = 1.1; }
   leave() { this.play('door', 0.7); }
 
   // every frame; `car` is null on foot
-  update(dt, { x, z, yaw, car, motor, skid = 0, wet = false, soaked = false, air }) {
+  update(dt, { x, z, yaw, car, motor, skid = 0, wet = false, soaked = false, dead = false, fire = 0, air }) {
     this.ears = { x, z, yaw };
     if (!this.live) return;
     const L = this.loops; this.cold = car ? Math.max(0, (this.cold || 0) - dt) : 0;
     if (this.motorOut) {
-      const on = car && !soaked && !this.cold, r = motor.rpm, mix = clamp((r - 1900) / 2300), load = motor.load;
+      const on = car && !soaked && !dead && !this.cold, r = motor.rpm, mix = clamp((r - 1900) / 2300), load = motor.load;
       this.set(this.motorOut.gain, on ? 0.13 + 0.2 * load + 0.1 * clamp(r / 7000) : 0, on ? 0.05 : 0.12);
       if (L.low) { this.set(L.low.rate, r / 1284, 0.03); this.set(L.low.gain, Math.cos(mix * Math.PI / 2)); }       // revs at which each loop was recorded
       if (L.high) { this.set(L.high.rate, r / 4390, 0.03); this.set(L.high.gain, Math.sin(mix * Math.PI / 2)); }
@@ -143,6 +146,7 @@ export class Sound {
     const v = car ? Math.hypot(car.vx, car.vz) : 0;
     if (L.skid) { this.set(L.skid.gain, soaked ? 0 : skid * (wet ? 0.55 : 1.1), 0.05); this.set(L.skid.rate, 0.82 + Math.min(0.35, v / 70)); }
     if (L.roll) { this.set(L.roll.gain, soaked ? 0 : clamp(v / 40) * 0.42, 0.15); this.set(this.roll.frequency, 180 + v * 22, 0.15); this.set(L.wetRoad.gain, wet && !soaked ? clamp(v / 30) * 0.13 : 0, 0.15); }
+    if (L.fire) this.set(L.fire.gain, fire * 0.9, 0.3);
     if (air) for (const k of Object.keys(this.air)) this.air[k] = air[k] || 0;
     if (L.city) for (const [n, k, g] of [['city', 'city', 0.3], ['cars', 'city', 0.55], ['birds', 'birds', 0.5], ['night', 'night', 0.4], ['river', 'river', 0.5], ['wind', 'wind', 0.5]]) if (L[n]) this.set(L[n].gain, this.air[k] * g * (car ? 0.45 : 1), 0.8);
     this.set(this.cabin.frequency, car ? 1800 : 18000, 0.2);

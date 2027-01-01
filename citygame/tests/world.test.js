@@ -15,6 +15,9 @@ const city = parse(demoArea(LAT, LON), LAT, LON);
 const car = (o) => ({ x: 0, z: 0, yaw: 0, vx: 0, vz: 0, steer: 0, spin: 0, ...o });
 const empty = new World({ buildings: [], roads: [], areas: [], trees: [] });
 import { newMotor, runMotor, squeal, onAir, GEARS } from '../js/motor.js';
+import { Fight, RISE } from '../js/fight.js';
+import { crush, limp, smoulder } from '../js/damage.js';
+import { readFileSync } from 'node:fs';
 
 test('map answer becomes metres with north up', () => {
   const kx = 111320 * Math.cos(LAT * Math.PI / 180);
@@ -368,4 +371,34 @@ test('tyres are silent in a calm drive and cry in a slide', () => {
 test('the radio goes on by the clock', () => {
   const songs = [{ long: 10 }, { long: 20 }];
   assert.deepEqual(onAir(songs, 65), [0, 5]); assert.deepEqual(onAir(songs, 75), [1, 5]);
+});
+
+const ring = (brave) => {
+  const me = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0 }, p = { x: 0, y: 0, z: 1.2, yaw: 0, vx: 0, vz: 0, alive: true, hp: 100, down: 0, stun: 0, brave }, seen = [];
+  const f = new Fight(me, [p], { play: (w, n) => seen.push(n), sound() {}, tell() {}, car() {} });
+  const run = (s) => { for (let t = 0; t < s; t += 1 / 60) { f.step(1 / 60); if (p.down > 0) p.down -= 1 / 60; if (p.stun > 0) p.stun -= 1 / 60; } };
+  return { me, p, f, run, seen };
+};
+test('three blows knock a person down, then they get up and run', () => {
+  const { p, f, run, seen } = ring(false);
+  for (let i = 0; i < 3; i++) { assert.ok(f.swing()); assert.ok(!f.swing()); run(0.65); }
+  assert.ok(p.down > 0 && p.scared > 0 && !p.foe); assert.ok(['jab', 'cross', 'kick', 'fall'].every((n) => seen.includes(n)));
+  run(RISE + 2); assert.ok(p.down <= 0 && seen.includes('rise'));
+});
+test('a brave one hits back, a blow into the air harms nobody', () => {
+  const { me, p, f, run } = ring(true); f.swing(); run(8); assert.ok(me.hp < 100 || me.down > 0);
+  const e = ring(true); e.p.z = 9; e.f.swing(); e.run(1); assert.equal(e.p.hp, 100); assert.equal(p.hp, 84);
+});
+test('a crash crushes the struck side, the car fails, burns and blows up once', () => {
+  const c = { yaw: Math.PI / 2 };      // looks east
+  assert.equal(crush(c, 2, 2, 0), null); assert.equal(crush(c, 14, 2, 0).side, 'front'); assert.equal(crush(c, 14, 0, -1).side, 'right'); assert.equal(crush(c, 14, 0, 1).side, 'left');
+  assert.ok(c.dmg.front > 0.5 && c.dmg.back === 0 && limp(c)[0] < 1); assert.deepEqual(limp({}), [1, 0]);
+  crush(c, 40, 2, 0); crush(c, 40, 2, 0); assert.equal(limp(c)[0], 0);
+  const said = []; for (let t = 0; t < 12; t += 0.1) { const e = smoulder(c, 0.1); if (e) said.push(e); }
+  assert.deepEqual(said, ['fire', 'boom']); assert.ok(c.dmg.wreck);
+});
+test('the file of movements is whole', () => {
+  const b = readFileSync(new URL('../models/people/moves.bin', import.meta.url)), n = b.readUInt32LE(0), h = JSON.parse(b.subarray(4, 4 + n).toString()), all = Object.values(h.clips).reduce((s, c) => s + c.frames, 0);
+  assert.equal(b.length, 4 + n + all * 22 * 8 + all * 6); assert.equal(h.parent.length, 22); assert.equal(Object.keys(h.joints).length, 31);
+  for (const [k, c] of Object.entries(h.clips)) assert.ok(c.seconds > 0.2 && c.frames > 2, k);
 });

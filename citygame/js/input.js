@@ -2,11 +2,12 @@
 export class Input {
   constructor() {
     this.keys = new Set(); this.stick = [0, 0]; this.held = new Set();
-    this.look = [0, 0]; this.onAct = () => {};
+    this.look = [0, 0]; this.onAct = () => {}; this.onHit = () => {};
     window.addEventListener('keydown', (e) => {
       if (e.target.closest?.('input')) return;
       if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
       if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter')) this.onAct();
+      if (!e.repeat && e.code === 'KeyQ') this.onHit();
       if (!e.repeat && e.code === 'KeyM') document.querySelector('#sound').click();
       if (!e.repeat && e.code === 'KeyR') document.querySelector('#radio').click();
       this.keys.add(e.code);
@@ -54,7 +55,7 @@ export class Input {
   button(el, name) {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on');
-      if (name === 'act') this.onAct(); else this.held.add(name);
+      if (name === 'act') this.onAct(); else if (name === 'hit') this.onHit(); else this.held.add(name);
     });
     const up = () => { el.classList.remove('on'); this.held.delete(name); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);

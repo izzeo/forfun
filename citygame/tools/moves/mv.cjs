@@ -1,0 +1,2 @@
+const {chromium}=require('playwright');const fs=require('fs');
+module.exports=async(fn)=>{const b=await chromium.launch(),p=await b.newPage();p.on('pageerror',e=>console.log('ERR',e.message));await p.goto('http://127.0.0.1:8130/moves.html');await p.waitForFunction(()=>window.ready,null,{timeout:20000});await p.evaluate(()=>setup());await fn(p,d=>fs.writeFileSync('/tmp/w/mv.png',Buffer.from(d.split(',')[1],'base64')));await b.close()};

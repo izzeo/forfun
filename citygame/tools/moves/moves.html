@@ -1,0 +1,66 @@
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/","three/":"./node_modules/three/"}}</script>
+<script type="module">
+// Bakes movements from different skeletons into turns of our 22 bones, relative to the standing pose of m_01.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { BVHLoader } from 'three/examples/jsm/loaders/BVHLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { avatarFromGltf, loadClipSet } from './node_modules/rocketbox-threejs/dist/index.js';
+const MAJOR = ['Pelvis','Spine','Spine1','Spine2','Neck','Head',...['L','R'].flatMap(s=>['Clavicle','UpperArm','Forearm','Hand','Thigh','Calf','Foot','Toe0'].map(b=>s+' '+b))];
+window.PARENT = MAJOR.map((n,i)=>{ if(i<6) return i-1; const k=(i-6)%8, b=i-k; return [3,b,b+1,b+2,0,b+4,b+5,b+6][k]; });
+const NEXT = MAJOR.map((n,i)=>{ if(i<5) return i+1; if(i===5) return -1; const k=(i-6)%8; return [i+1,i+1,i+1,-1,i+1,i+1,i+1,-1][k]; });
+const V3=THREE.Vector3,Q4=THREE.Quaternion;
+const maps = {
+  ms: n => n,
+  ual: n => { const m={Pelvis:'DEF-hips',Spine:'DEF-spine001',Spine1:'DEF-spine002',Spine2:'DEF-spine003',Neck:'DEF-neck',Head:'DEF-head'}; if(m[n]) return m[n]; const [s,b]=n.split(' '); return {Clavicle:'DEF-shoulder',UpperArm:'DEF-upper_arm',Forearm:'DEF-forearm',Hand:'DEF-hand',Thigh:'DEF-thigh',Calf:'DEF-shin',Foot:'DEF-foot',Toe0:'DEF-toe'}[b]+s; },
+  cmu: n => { const m={Pelvis:'Hips',Spine:'LowerBack',Spine1:'Spine',Spine2:'Spine1',Neck:'Neck1',Head:'Head'}; if(m[n]) return m[n]; const [s,b]=n.split(' '); return (s==='L'?'Left':'Right')+{Clavicle:'Shoulder',UpperArm:'Arm',Forearm:'ForeArm',Hand:'Hand',Thigh:'UpLeg',Calf:'Leg',Foot:'Foot',Toe0:'ToeBase'}[b]; } };
+const clean = s => s.replace(/_/g,' ').replace(/^.*Bip01 ?/,'').replace(/ /g,'');
+function rig(root, kind) {
+  const bones = MAJOR.map(n => { let b=null; const want=maps[kind](n); root.traverse(o => { if(!b && (kind==='ms' ? clean(o.name)===want.replace(/ /g,'') && o.name.includes('Bip01') : o.name===want)) b=o; }); if(!b) throw Error(kind+' no '+n); return b; });
+  const mix = new THREE.AnimationMixer(root);
+  let act=null;
+  return { pose(clip,t){ if(clip && act?._clip!==clip){ mix.stopAllAction(); act=mix.clipAction(clip); act.play(); } if(clip){ act.time=Math.min(t,clip.duration-1e-4); mix.update(0);} root.updateMatrixWorld(true);
+    return { q: bones.map(b=>b.getWorldQuaternion(new Q4())), p: bones.map(b=>b.getWorldPosition(new V3())) }; } };
+}
+// turns the source so that it stands along y and looks the way our people do
+const frame = p => { const up=p[5].clone().sub(p[0]).normalize(), l=p[10].clone().sub(p[18]); l.addScaledVector(up,-l.dot(up)).normalize(); const f=new V3().crossVectors(l,up).normalize(); up.crossVectors(f,l); return new Q4().setFromRotationMatrix(new THREE.Matrix4().makeBasis(l,up,f)); };
+// the same for a skeleton whose body may lean in its rest pose: only the nearest world axis counts as up
+const snap = (q) => { const up=new V3(0,1,0).applyQuaternion(q), a=['x','y','z'].sort((i,j)=>Math.abs(up[j])-Math.abs(up[i]))[0], y=new V3(); y[a]=Math.sign(up[a]); const l=new V3(1,0,0).applyQuaternion(q); l.addScaledVector(y,-l.dot(y)).normalize(); return new Q4().setFromRotationMatrix(new THREE.Matrix4().makeBasis(l,y,new V3().crossVectors(l,y))); };
+const src = {};
+window.setup = async () => {
+  const load=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), g=await load.loadAsync('rb/low/Male_Adult_01.low.glb'), av=avatarFromGltf(g,{id:'Male_Adult_01',lod:'low'}), set=await loadClipSet('rb/animations/rocketbox-anims-male.glb');
+  const us=rig(av.scene,'ms'), ref=us.pose(set.clipFor('idle_breathe',av),0); window.ref=ref; window.refC=snap(frame(ref.p));
+  const u=await load.loadAsync('anim/ual/glTF/AnimationLibrary_Godot_Standard.gltf'), ur=rig(u.scene,'ual'); src.ual={ rig:ur, clip:n=>u.animations.find(a=>a.name===n), rest:ur.pose(u.animations.find(a=>a.name==='A_TPose'),0) };
+  const fb=new FBXLoader(), rest0={}; 
+  for (const s of ['m']) { const o=await fb.loadAsync(`anim/src/${s}_idle_breathe_01.fbx`), r=rig(o,'ms'); rest0.ms=r.pose(o.animations[0],0); }
+  src.ms=async n=>{ const o=await fb.loadAsync(`anim/src/${n}.fbx`); return { rig:rig(o,'ms'), clip:()=>o.animations.sort((a,b)=>b.duration-a.duration)[0], rest:rest0.ms }; };
+  src.cmu=async n=>{ const o=await new BVHLoader().loadAsync(`anim/src/${n}.bvh`), root=new THREE.Group(); root.add(o.skeleton.bones[0]); const r=rig(root,'cmu'); return { rig:r, clip:()=>o.clip, rest:restT ??= await (async()=>{ const t=await new BVHLoader().loadAsync('anim/src/79_73.bvh'), g=new THREE.Group(); g.add(t.skeleton.bones[0]); return rig(g,'cmu').pose(t.clip,0); })() }; };
+};
+let restT=null;
+window.info = async (kind,n) => { const s=kind==='ual'?src.ual:await src[kind](n), c=s.clip(n), C=snap(frame(s.rest.p)), I=C.clone().invert(), leg=s.rest.p[0].distanceTo(s.rest.p[12]); const out=[]; for(let i=0;i<=12;i++){ const p=s.rig.pose(c,c.duration*i/12).p[0].clone().applyQuaternion(I).divideScalar(leg); out.push(p.toArray().map(v=>+v.toFixed(2)).join('/')); } return [c.duration,leg,out.join(' ')]; };
+// o: {from,to,n,loop,drift,yaw}
+window.bake = async (kind,n,o={}) => {
+  const s=kind==='ual'?src.ual:await src[kind](n), c=s.clip(n), C=snap(frame(s.rest.p)).invert(), Ci=C.clone().invert(), R=window.refC.clone();
+  C.premultiply(R); const Cb=C.clone().invert();
+  const dir=(p,i)=>NEXT[i]<0?null:p[NEXT[i]].clone().sub(p[i]).normalize(), A=MAJOR.map((_,i)=>{ const k=i<6?-1:(i-6)%8; if(k<0||k===6||k===7) return new Q4(); const j=k===3?i-1:i; return new Q4().setFromUnitVectors(dir(window.ref.p,j),dir(s.rest.p,j).applyQuaternion(C)); });
+  const L=p=>p[10].distanceTo(p[11])+p[11].distanceTo(p[12]), scale0=L(window.ref.p)/L(s.rest.p), scale=L(window.ref.p)/L(s.rig.pose(c,0).p), from=o.from??0,to=o.to??c.duration, at=f=>s.rig.pose(c,from+(to-from)*f);
+  const hipR=s.rest.p[0].clone().applyQuaternion(C).multiplyScalar(scale0), hip=p=>p[0].clone().applyQuaternion(C).multiplyScalar(scale), a=hip(at(0).p), b=hip(at(1).p), go=b.clone().sub(a); go.y=0;
+  const turn=new Q4().setFromAxisAngle(new V3(0,1,0), o.face ? -Math.atan2(go.x,go.z) : (o.yaw||0)), lift=window.ref.p[0].y-hipR.y;
+  const N=o.n, q=[], h=[], jump=[];
+  for(let f=0;f<N;f++){ const k=o.loop?f/N:f/(N-1), P=at(k), d=hip(P.p);
+    if (o.melt && k>1-o.melt) { const u=(k-1+o.melt)/o.melt, w=u*u*(3-2*u), z=s.rig.pose(c,from+(to-from)*(k-1)); P.q.forEach((e,i)=>e.slerp(z.q[i],w)); d.lerp(hip(z.p),w); P.hy=d.y; }
+    if (o.yaws) turn.setFromAxisAngle(new V3(0,1,0), (u=>o.yaws[0]+(o.yaws[1]-o.yaws[0])*u*u*(3-2*u))(Math.max(0,Math.min(1,(k-0.3)/0.45))));
+    P.q.forEach((w,i)=>{ const e=turn.clone().multiply(C).multiply(w).multiply(s.rest.q[i].clone().invert()).multiply(Cb).multiply(A[i]).normalize(); if(e.w<0) e.set(-e.x,-e.y,-e.z,-e.w); q.push(e.x,e.y,e.z,e.w); });
+    d.sub(a).addScaledVector(go,-(o.loop?k:0)); d.y=(P.hy??hip(P.p).y)+(o.bob||0)*Math.sin(k*Math.PI*2)+lift-window.ref.p[0].y; if(o.still){d.x=0;d.z=0;} d.applyQuaternion(turn); h.push(d.x,d.y,d.z); }
+  return { frames:N, seconds:to-from, stride:go.length(), loop:!!o.loop, q, h };
+};
+// stick figures for the eye
+window.draw = (list, joints=window.ref.p) => { const W=150,H=170,cols=10,c=document.createElement('canvas'); c.width=W*cols; c.height=H*2*list.length; const g=c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); const S=78;
+  list.forEach(([name,a],r)=>{ for(let i=0;i<cols;i++){ const f=Math.min(a.frames-1,Math.round(i*(a.loop?a.frames/cols:(a.frames-1)/(cols-1)))), p=[]; MAJOR.forEach((_,b)=>{ const Q=j=>new Q4().fromArray(a.q,(f*22+j)*4); if(!b) p.push(joints[0].clone().add(new V3().fromArray(a.h,f*3))); else { const u=window.PARENT[b]; p.push(joints[b].clone().sub(joints[u]).applyQuaternion(Q(u)).add(p[u])); } });
+    for(const v of [0,1]){ const X=W*i+W/2,Y=H*2*r+H*(v+1)-12, xy=q=>[X+(v?q.z:q.x)*S,Y-q.y*S]; g.strokeStyle='#ccc'; g.beginPath(); g.moveTo(X-W/2,Y); g.lineTo(X+W/2,Y); g.stroke(); g.lineWidth=3; MAJOR.forEach((n,b)=>{ if(!b) return; g.strokeStyle=n[0]==='L'&&n[1]===' '?'#1769ff':n[1]===' '?'#e03020':'#222'; g.beginPath(); g.moveTo(...xy(p[window.PARENT[b]])); g.lineTo(...xy(p[b])); g.stroke(); }); const q=xy(p[5]); g.fillStyle='#222'; g.beginPath(); g.arc(q[0],q[1]-6,7,0,7); g.fill(); g.lineWidth=1; } }
+    g.fillStyle='#000'; g.font='14px sans-serif'; g.fillText(name+' '+a.seconds.toFixed(2)+'s '+a.stride.toFixed(2)+'m',4,H*2*r+14); });
+  return c.toDataURL('image/png'); };
+window.joints = async (id,lod='low') => { const load=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), g=await load.loadAsync(`rb/${lod}/${id}.${lod}.glb`), av=avatarFromGltf(g,{id,lod}), k=/^(Male|.*_Male)/.test(id)?'male':'female', set=await loadClipSet(`rb/animations/rocketbox-anims-${k}.glb`), r=rig(av.scene,'ms').pose(set.clipFor('idle_breathe',av),0); const b=new THREE.Box3().setFromObject(av.scene,true); return [r.p.flatMap(v=>v.toArray()), b.max.y]; };
+window.ready = true;
+</script>

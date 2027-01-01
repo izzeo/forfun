@@ -202,7 +202,7 @@ export function stepCar(c, ctl, dt, world) {
   c.x += c.vx * dt; c.z += c.vz * dt;
   c.spin += vf * dt / 0.34;
   // three circles along the body stand for its shape
-  let impact = 0;
+  let impact = 0; c.knock = null;
   for (const k of [CAR_AXLE, 0, -CAR_AXLE]) {
     const sx = Math.sin(c.yaw) * k, sz = Math.cos(c.yaw) * k;
     const p = { x: c.x + sx, z: c.z + sz, y: c.y };
@@ -211,7 +211,7 @@ export function stepCar(c, ctl, dt, world) {
     c.x = p.x - sx; c.z = p.z - sz;
     const into = c.vx * n[0] + c.vz * n[1];
     if (into < 0) {
-      impact = Math.max(impact, -into);
+      if (-into > impact) { impact = -into; c.knock = [sx - n[0] * CAR_R, sz - n[1] * CAR_R]; }      // where it was struck, from the middle
       c.vx -= n[0] * into * 1.25; c.vz -= n[1] * into * 1.25;
       if (k) c.yaw = wrap(c.yaw + (n[0] * sz - n[1] * sx) * Math.min(1.5, -into) * 0.02);
     }
@@ -222,7 +222,7 @@ export function stepCar(c, ctl, dt, world) {
 export const carSpeed = (c) => c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw);
 
 // cars push each other apart and share speed
-export function collideCars(cars) {
+export function collideCars(cars, struck = null) {
   let impact = 0;
   for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
     const a = cars[i], b = cars[j];
@@ -237,6 +237,7 @@ export function collideCars(cars) {
       const rel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
       if (rel >= 0) continue;
       impact = Math.max(impact, -rel);
+      struck?.(a, b, -rel, [Math.sin(a.yaw) * p + nx * CAR_R, Math.cos(a.yaw) * p + nz * CAR_R], [Math.sin(b.yaw) * q - nx * CAR_R, Math.cos(b.yaw) * q - nz * CAR_R]);
       a.vx += nx * rel * 0.6; a.vz += nz * rel * 0.6; b.vx -= nx * rel * 0.6; b.vz -= nz * rel * 0.6;
     }
   }
@@ -294,7 +295,7 @@ export function placePed(p, world, me, minD, maxD) {
     if (d < minD || d > maxD) continue;
     const fwd = Math.random() < 0.5;
     Object.assign(p, { from: fwd ? e.a : e.b, to: fwd ? e.b : e.a, edge: e, side: Math.random() < 0.5 ? 1 : -1,
-      pace: 1.1 + Math.random() * 0.7, down: 0, scared: 0, stuck: 0, vx: 0, vz: 0, alive: true });
+      pace: 1.1 + Math.random() * 0.7, down: 0, scared: 0, stuck: 0, stun: 0, pause: 0, foe: null, fear: null, hp: 100, brave: Math.random() < 0.35, vy: 0, vx: 0, vz: 0, alive: true });
     const [ox, oz] = lane(p);
     p.x = x + ox; p.z = z + oz;
     p.y = world.floor(p.x, p.z, e.road.deck ? Infinity : undefined);
@@ -318,14 +319,17 @@ export function stepPed(p, dt, world, threats, cars = []) {
   if (p.down > 0) {
     p.down -= dt;
     p.x += p.vx * dt; p.z += p.vz * dt;
-    const k = Math.exp(-2.5 * dt); p.vx *= k; p.vz *= k;
+    const ground = world.floor(p.x, p.z, p.y); if (p.vy > 0 || p.y > ground + 0.05) { p.vy = (p.vy || 0) - 14 * dt; p.y = Math.max(ground, p.y + p.vy * dt); if (p.y === ground) p.vy = 0; } else p.y = ground;
+    const k = Math.exp((p.vy ? -0.4 : -2.5) * dt); p.vx *= k; p.vz *= k;
     for (const c of cars) if (!threats.includes(c)) pushFromCar(p, c);
     world.push(p, PED_R);
-    if (p.down <= 0) p.scared = 6;
+    if (p.down <= 0 && !p.foe) p.scared = 6;
     return;
   }
   let dx, dz, speed = p.pace;
   p.scared = Math.max(0, p.scared - dt);
+  if (p.stun > 0) { p.stun -= dt; p.x += p.vx * dt; p.z += p.vz * dt; const k = Math.exp(-6 * dt); p.vx *= k; p.vz *= k; world.push(p, PED_R); p.speed = 0; return; }
+  if (p.pause > 0 && !p.scared && !p.foe) { p.pause -= dt; p.speed = 0; if (!threats.length) return; }      // stands and talks
   let flee = null;
   for (const c of threats) {
     const ex = p.x - c.x, ez = p.z - c.z, d = Math.hypot(ex, ez), v = Math.hypot(c.vx, c.vz);
@@ -335,6 +339,9 @@ export function stepPed(p, dt, world, threats, cars = []) {
     // jump aside, across the path of the car
     const [ex, ez, c] = flee, s = Math.sign(c.vx * ez - c.vz * ex) || 1, v = Math.hypot(c.vx, c.vz);
     dx = (-c.vz / v) * s; dz = (c.vx / v) * s; speed = 4.6; p.scared = 3;
+  } else if (p.foe) {      // goes for the one who started it
+    const ex = p.foe.x - p.x, ez = p.foe.z - p.z, d = Math.hypot(ex, ez) || 1; dx = ex / d; dz = ez / d;
+    speed = d > 1.15 ? Math.min(4.2, 1.2 + d) : 0;
   } else {
     const [ox, oz] = lane(p);
     dx = p.to.x + ox - p.x; dz = p.to.z + oz - p.z;
@@ -345,12 +352,16 @@ export function stepPed(p, dt, world, threats, cars = []) {
       const from = p.to;
       if (e === p.edge) p.side = -p.side;
       p.from = from; p.to = e.a === from ? e.b : e.a; p.edge = e;
+      if (!p.scared && Math.random() < 0.3) p.pause = 5 + Math.random() * 12;
       return;
     }
     dx /= d; dz /= d;
     const [gx, gz] = around(p, p.x + dx * d, p.z + dz * d, cars, world), g = Math.hypot(gx - p.x, gz - p.z);
     if (g > 1e-3) { dx = (gx - p.x) / g; dz = (gz - p.z) / g; }
-    if (p.scared > 0) speed = 3.4;
+    if (p.scared > 0) speed = p.fear ? 4.4 : 3.4;
+    if (p.scared > 0 && p.fear) {      // away from the fight, leaning to the street
+      const ex = p.x - p.fear.x, ez = p.z - p.fear.z, l = Math.hypot(ex, ez) || 1; if (l < 30) { dx = dx * 0.35 + ex / l; dz = dz * 0.35 + ez / l; const q = Math.hypot(dx, dz) || 1; dx /= q; dz /= q; }
+    } else if (!p.scared) p.fear = null;
   }
   p.yaw = turnTo(p.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
   const x0 = p.x, z0 = p.z;
@@ -360,7 +371,7 @@ export function stepPed(p, dt, world, threats, cars = []) {
   const y = world.floor(p.x, p.z, p.y);
   if (world.sea.wet(p.x, p.z) && y < world.sea.level.at(p.x, p.z)) { p.x = x0; p.z = z0; } else p.y = y;      // nobody walks into a river
   p.speed = Math.hypot(p.x - x0, p.z - z0) / dt;
-  p.stuck = p.speed < speed * 0.3 ? p.stuck + dt : 0;
+  p.stuck = !p.foe && p.speed < speed * 0.3 ? p.stuck + dt : 0;
   if (p.stuck > 1.5) { [p.from, p.to] = [p.to, p.from]; p.side = -p.side; p.stuck = 0; p.turns = (p.turns || 0) + 1; }
   if (p.turns > 3) { p.turns = 0; p.alive = false; }
 }
