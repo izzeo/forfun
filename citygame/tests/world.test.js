@@ -288,3 +288,50 @@ test('nobody walks through a standing car', () => {
     assert.ok(past, `stuck behind the car, turn ${turn}, shift ${shift}`);
   }
 });
+
+// ---- rivers and bridges
+const river = (extra = []) => {
+  const at = (x, z) => ({ lat: -z / 110540, lon: x / 111320 }), way = (tags, pts) => ({ type: 'way', id: 1000 + pts[0][0] * 7 + pts[0][1], tags, geometry: pts.map((p) => at(...p)) });
+  return parse({ elements: [
+    { type: 'relation', id: 1, tags: { natural: 'water' }, members: [
+      { type: 'way', ref: 1, role: 'outer', geometry: [[-3000, -40], [3000, -40], [3000, 40]].map((p) => at(...p)) },
+      { type: 'way', ref: 2, role: 'outer', geometry: [[3000, 40], [-3000, 40], [-3000, -40]].map((p) => at(...p)) },
+      { type: 'way', ref: 3, role: 'inner', geometry: [[200, -10], [240, -10], [240, 10], [200, 10], [200, -10]].map((p) => at(...p)) }] },
+    way({ highway: 'primary' }, [[0, -200], [0, -50]]), way({ highway: 'primary', bridge: 'yes', layer: '1' }, [[0, -50], [0, 50]]), way({ highway: 'primary' }, [[0, 50], [0, 200]]),
+    way({ highway: 'residential' }, [[-150, -200], [-150, 200]]), ...extra.map((e) => way(...e)),
+  ] }, 0, 0);
+};
+
+test('a river has its real width, goes on to the edge and keeps its islands', () => {
+  const w = new World(river());
+  assert.ok(w.sea.wet(50, 35) && w.sea.wet(-900, -35) && !w.sea.wet(50, 45) && !w.sea.wet(220, 0));
+  assert.ok(w.sea.level.at(50, 0) < -1 && w.sea.shores().length > 400);
+});
+
+test('bridges stand above the water, also where the map forgot the tag', () => {
+  const w = new World(river());
+  assert.equal(w.decks.length, 2);
+  for (const x of [0, -150]) assert.ok(w.deck(x, 0) > w.sea.level.at(x, 0) + 2, `bridge at ${x}`);
+  const c = { x: 0, z: -190, y: 0, yaw: 0, vx: 0, vz: 0, steer: 0, spin: 0 };
+  let top = 0;
+  for (let i = 0; i < 60 * 40 && c.z < 190; i++) { stepCar(c, { gas: 1, steer: 0, hand: false }, 1 / 60, w); w.settle(c, 1 / 60); top = Math.max(top, c.y); assert.ok(!c.soaked); }
+  assert.ok(c.z >= 190 && top > 1 && Math.abs(c.y) < 0.2);
+});
+
+test('a car that leaves the bank falls into the water, a passer-by does not', () => {
+  const w = new World(river()), c = { x: 60, z: 70, y: 0, yaw: Math.PI, vx: 0, vz: -12, steer: 0, spin: 0 };
+  for (let i = 0; i < 240; i++) { stepCar(c, { gas: 1, steer: 0, hand: false }, 1 / 60, w); w.settle(c, 1 / 60); }
+  assert.ok(c.soaked > 0.5 && c.y < -2);
+  for (let k = 0; k < 40; k++) {
+    const p = {}; placePed(p, w, { x: 0, z: 0 }, 0, 300);
+    for (let i = 0; i < 1500; i++) { stepPed(p, 1 / 30, w, []); assert.ok(!w.sea.wet(p.x, p.z) || p.y > w.sea.level.at(p.x, p.z)); }
+  }
+});
+
+test('a street under a bridge stays open', () => {
+  const at = [[{ highway: 'primary', bridge: 'yes', layer: '1' }, [[300, 120], [420, 120]]], [{ highway: 'primary' }, [[180, 120], [300, 120]]], [{ highway: 'primary' }, [[420, 120], [499, 120]]], [{ highway: 'residential' }, [[360, 60], [360, 200]]]];
+  const w = new World(river(at)), c = { x: 360, z: 70, y: 0, yaw: 0, vx: 0, vz: 0, steer: 0, spin: 0 };
+  assert.ok(w.deck(360, 120) > 4.3);
+  for (let i = 0; i < 60 * 15 && c.z < 180; i++) { stepCar(c, { gas: 1, steer: 0, hand: false }, 1 / 60, w); w.settle(c, 1 / 60); assert.ok(c.y < 0.3); }
+  assert.ok(c.z >= 180);
+});

@@ -6,6 +6,8 @@ import { loadPhoto } from './photo.js';
 import { loadSat, mergeHouses } from './sat.js';
 import { ARCGIS_KEY } from './config.js';
 import { Input } from './input.js';
+import { invite } from './crowd.js';
+import { grow } from './trees.js';
 
 const $ = (s) => document.querySelector(s);
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
@@ -43,6 +45,7 @@ async function load(lat, lon) {
   target = [lat, lon];
   stage('Загружаю карту', 'Улицы и дома вокруг, квадрат 1 × 1 км. Обычно это 5–20 секунд.');
   let json;
+  const guests = invite({ lat, lon }), garden = grow({ lat, lon });
   // heights and photos are extras: without them the game still starts
   const extras = Promise.all([loadRelief(lat, lon), ARCGIS_KEY ? loadPhoto(lat, lon, ARCGIS_KEY) : null, loadSat(lat, lon)]);
   try {
@@ -59,7 +62,9 @@ async function load(lat, lon) {
   $('#detail').textContent = 'Улицы готовы, загружаю рельеф и данные со спутника.';
   const [ground, photo, sat] = await extras;
   if (sat.houses) mergeHouses(city, sat.houses);
-  play(city, { ...ground, photo, sat });
+  $('#detail').textContent = 'Почти готово, встречаю прохожих.';
+  const [, trees] = await Promise.race([Promise.all([guests.all, garden]), new Promise((r) => setTimeout(async () => r([0, await Promise.race([garden, null])]), 7000))]);
+  play(city, { ...ground, photo, sat, guests, trees });
 }
 
 async function play(city, extra = {}) {
@@ -100,7 +105,11 @@ $('#here').onclick = locate;
 $('#choose').onclick = $('#other').onclick = openMap;
 $('#back').onclick = () => show('home');
 $('#again').onclick = () => (target ? load(...target) : locate());
-$('#demo').onclick = () => play(parse(demoArea(38.56, 68.78), 38.56, 68.78));
+$('#demo').onclick = async () => {
+  const at = { lat: 38.56, lon: 68.78 }, garden = grow(at);
+  stage('Строю город');
+  play(parse(demoArea(at.lat, at.lon), at.lat, at.lon), { trees: await Promise.race([garden, new Promise((r) => setTimeout(r, 5000))]) });
+};
 $('#menu').onclick = () => location.reload();
 $('#go').onclick = () => {
   if (map.getZoom() < 13) { map.setZoom(15); $('#go').textContent = 'Приблизьте и нажмите ещё раз'; return; }

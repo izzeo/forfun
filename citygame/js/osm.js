@@ -6,6 +6,7 @@ import { placeOf, PLACE_QUERY } from './places.js';
 export const HALF = 500;          // the playable square is 1 x 1 km
 export const MARGIN = 60;                // a little scenery behind the border
 export const M_LAT = 110540, M_LON = 111320;
+const WIDE = 1000;                       // water goes on to the edge of the terrain
 const LEVEL = 3.1;
 
 const SERVERS = [
@@ -25,7 +26,7 @@ export function buildQuery(lat, lon, half = HALF + MARGIN) {
   const box = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map((v) => v.toFixed(6)).join(',');
   return `[out:json][timeout:25][bbox:${box}];(` +
     'way[building];relation[building][type=multipolygon];way[highway];' +
-    'way[natural~"^(water|wood|sand|beach)$"];way[waterway~"^(river|canal|stream|riverbank)$"];' +
+    'relation[natural=water];way[natural~"^(water|wood|sand|beach)$"];way[waterway~"^(river|canal|stream|riverbank)$"];' +
     'way[leisure~"^(park|garden|pitch|playground)$"];way[landuse~"^(grass|forest|meadow|cemetery|recreation_ground)$"];' +
     'way[amenity=parking];node[natural=tree];' + PLACE_QUERY + ');out geom;';
 }
@@ -67,7 +68,7 @@ export async function fetchArea(lat, lon, onTry = () => {}) {
   const key = `/osm-cache/${lat.toFixed(4)},${lon.toFixed(4)}`;
   let store = null;
   try {
-    store = await caches.open('citygame-osm-v2');
+    store = await caches.open('citygame-osm-v3');
     const hit = await store.match(key);
     if (hit) return await hit.json();
   } catch { /* private mode or plain http: play without the cache */ }
@@ -236,10 +237,17 @@ export function parse(json, lat0, lon0) {
   }
   for (const e of json.elements) {
     const t = e.tags || {};
-    if (e.type !== 'relation' || !t.building) continue;
+    if (e.type !== 'relation' || !(t.building || t.natural === 'water')) continue;
     const ms = (role) => joinWays((e.members || []).filter((m) => m.type === 'way' && (m.role || 'outer') === role).map((m) => line(m.geometry)));
-    (e.members || []).forEach((m) => partOf.add(m.ref));
     const inner = ms('inner');
+    if (!t.building) {      // wide rivers and lakes: their banks are drawn in many pieces
+      for (const o of ms('outer')) {
+        const r = cleanRing(o, true), c = r && clipRing(r, WIDE);
+        if (c) city.areas.push({ kind: 'water', ring: c, holes: inner.filter((h) => inRing(h[0][0], h[0][1], o)).map((h) => cleanRing(h, false)).map((h) => h && clipRing(h, WIDE)).filter(Boolean) });
+      }
+      continue;
+    }
+    (e.members || []).forEach((m) => partOf.add(m.ref));
     for (const o of ms('outer')) addBuilding(t, e.id, o, inner.filter((h) => inRing(h[0][0], h[0][1], o)));
   }
   for (const e of json.elements) {
@@ -266,17 +274,17 @@ export function parse(json, lat0, lon0) {
       const lanes = num(t.lanes);
       const width = Math.min(30, Math.max(1.2, num(t.width) || (drive && lanes ? lanes * 3.3 + 0.6 : base)));
       for (const part of clipLine(pts, M)) {
-        city.roads.push({ pts: part, width, drive, kind: t.highway, name: t['name:ru'] || t.name || '' });
+        city.roads.push({ pts: part, width, drive, kind: t.highway, name: t['name:ru'] || t.name || '', bridge: !!t.bridge && t.bridge !== 'no', layer: num(t.layer) ?? (t.bridge ? 1 : 0) });
       }
       continue;
     }
     const kind = areaKind(t);
     if (kind && same(pts[0], pts[pts.length - 1])) {
-      const r = cleanRing(pts, true), c = r && clipRing(r, M);
+      const r = cleanRing(pts, true), c = r && clipRing(r, kind === 'water' ? WIDE : M);
       if (c) city.areas.push({ kind, ring: c });
     } else if (t.waterway && t.waterway !== 'riverbank' && !(t.tunnel && t.tunnel !== 'no')) {
       const width = num(t.width) || { river: 16, canal: 7, stream: 2.5 }[t.waterway];
-      for (const part of clipLine(pts, M)) city.areas.push({ kind: 'water', line: part, width });
+      for (const part of clipLine(pts, WIDE)) city.areas.push({ kind: 'water', line: part, width });
     }
   }
   return city;

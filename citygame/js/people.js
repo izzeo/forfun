@@ -111,6 +111,7 @@ export class People {
     this.base = new THREE.Matrix4(); this.t = new THREE.Matrix4(); this.e = new THREE.Euler();
     this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.zero = new THREE.Matrix4().makeScale(0, 0, 0);
   }
+  remove() { for (const p of this.parts) p.mesh.removeFromParent(); this.under.removeFromParent(); }
   // fall: 0 standing .. 1 lying on the ground
   set(i, x, y, z, yaw, phase, amp, fall = 0) {
     const l = this.looks[i], g = gait(phase, amp), J = this.j, t = this.t, e = this.e, now = performance.now() / 1000 + i * 1.7;

@@ -43,12 +43,6 @@ class Painter {
     this.m.fillStyle = '#000'; this.m.fillRect(0, 0, 4 * B, rows * B);
   }
   rect(c, x, y, w, h) { this.g.fillStyle = c; this.g.fillRect(x, y, w, h); }
-  // plaster: stains, grain, rain marks
-  worn(rows) {
-    const g = this.g;
-    for (let i = 0; i < 90 * rows; i++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '70,60,50' : '255,255,255'},${0.02 + rnd() * 0.05})`; g.beginPath(); g.ellipse(rnd() * 4 * B, rnd() * rows * B, 10 + rnd() * 70, 8 + rnd() * 40, rnd() * 3, 0, 7); g.fill(); }
-    for (let i = 0; i < 5000 * rows; i++) { g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,.055)' : 'rgba(255,255,255,.09)'; g.fillRect(rnd() * 4 * B, rnd() * rows * B, 2, 2); }
-  }
   shadow(x, y, w, h, blur = 14, dy = 6) { const g = this.g; g.save(); g.shadowColor = 'rgba(30,25,20,.5)'; g.shadowBlur = blur; g.shadowOffsetY = dy; g.fillStyle = '#777'; g.fillRect(x, y, w, h); g.restore(); }
   glass(x, y, w, h, lit = rnd() < 0.42) {
     const g = this.g, t = g.createLinearGradient(x, y, x, y + h), warm = rnd();
@@ -147,15 +141,17 @@ const LOWER = {
   shop(p, i) { p.shop(i * B, ['#9c3b30', '#2f6656', '#2b4f77', '#b07a2a'][i]); },
 };
 
+// the surface between the windows, metres per picture
+const WALL = { home: { detail: 'plaster', size: 2.6, strength: 0.9, bump: 0.7 }, panel: { detail: 'concrete', size: 3.1, strength: 0.9, bump: 0.7 }, tower: { detail: 'plaster', size: 3.4, strength: 0.7, bump: 0.5 }, civic: { detail: 'plaster', size: 3, strength: 0.9, bump: 0.7 }, shed: { detail: 'brick', size: 2.2, strength: 0.9, bump: 0.8 }, shop: { detail: 'plaster', size: 3, strength: 0.8, bump: 0.5 } };
+
 // { home: material, home0: its ground floor, ..., shop: shops on the ground floor, wall: bare plaster }
 export function facadeMaterials() {
   const out = {};
   const make = (name, rows, paint) => {
     const p = new Painter(rows);
-    p.worn(rows);
     paint(p);
     const map = texture(p.a), info = texture(p.i, false);
-    out[name] = dress(new THREE.MeshLambertMaterial({ vertexColors: true, map }), { gloss: 'glass', info });
+    out[name] = dress(new THREE.MeshLambertMaterial({ vertexColors: true, map }), { gloss: 'glass', info, ...WALL[name.replace('0', '')] });
   };
   for (const [name, f] of Object.entries(UPPER)) make(name, 4, (p) => { for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) f(p, i * B, j * B, j * 4 + i); });
   for (const [name, f] of Object.entries(LOWER)) make(name === 'shop' ? name : name + '0', 1, (p) => { for (let i = 0; i < 4; i++) f(p, i); });

@@ -2,6 +2,7 @@
 // so all of it can be tested in Node.
 import { HALF, inRing } from './osm.js';
 import { Relief } from './relief.js';
+import { Sea, buildDecks, BED } from './water.js';
 
 const CELL = 16;
 const key = (i, j) => i * 4096 + j;
@@ -35,7 +36,9 @@ export function closest(s, x, z) {
 export class World {
   constructor(city, relief = new Relief()) {
     this.city = city; this.relief = relief;
-    this.walls = new Grid();
+    this.sea = city.sea ||= new Sea(city, relief);
+    this.decks = city.decks ||= buildDecks(city, relief, this.sea);
+    this.walls = new Grid(); this.planks = new Grid();
     this.streets = new Grid();
     this.boxes = city.buildings.map((b) => {
       const xs = b.ring.map((p) => p[0]), zs = b.ring.map((p) => p[1]);
@@ -52,6 +55,14 @@ export class World {
         this.walls.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], h: b.top });
       }
     }
+    for (const d of this.decks) d.way.forEach((q, i) => {
+      if (!i) return;
+      const p = d.way[i - 1], l = Math.hypot(q.p[0] - p.p[0], q.p[1] - p.p[1]) || 1, nx = ((q.p[1] - p.p[1]) / l) * d.half, nz = (-(q.p[0] - p.p[0]) / l) * d.half;
+      const seg = { ax: p.p[0], az: p.p[1], bx: q.p[0], bz: q.p[1] }, solid = p.solid || q.solid, top = Math.max(p.h, q.h), up = top - Math.min(p.g, q.g);
+      this.planks.add({ ...seg, d, h0: p.h, h1: q.h });
+      if (!solid || up > 0.5) for (const s of [1, -1]) if (!q.open[s > 0 ? 0 : 1]) this.walls.add({ ax: seg.ax + nx * s, az: seg.az + nz * s, bx: seg.bx + nx * s, bz: seg.bz + nz * s, rail: true, lo: solid ? -1e9 : top - 0.9, h: top + (!solid || up > 0.8 ? 1.1 : 0) });
+      if (p.solid !== q.solid && up > 2) this.walls.add({ ax: seg.ax + nx, az: seg.az + nz, bx: seg.ax - nx, bz: seg.az - nz, rail: true, lo: -1e9, h: top - 0.9 });
+    });
     // street graph: OSM ways that meet share the very same point
     this.nodes = new Map();
     this.edges = [];
@@ -79,10 +90,39 @@ export class World {
     });
   }
 
+  // height of the bridge over (x, z) that someone at height y stands on or can step onto
+  deck(x, z, y = Infinity) {
+    let best = null;
+    this.planks.each(x, z, 12, (s) => {
+      const dx = s.bx - s.ax, dz = s.bz - s.az, t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) > s.d.half) return;
+      const h = s.h0 + (s.h1 - s.h0) * t;
+      if (h <= y + 1 && (best === null || h > best)) best = h;
+    });
+    return best;
+  }
+  // what is under the feet: a bridge, the ground or the bottom of a river; surface: the water itself instead
+  floor(x, z, y = this.relief.at(x, z), surface = false) {
+    const d = this.decks.length ? this.deck(x, z, y) : null, wet = this.sea.wet(x, z), g = wet ? this.sea.level.at(x, z) - (surface ? 0 : BED) : this.relief.at(x, z);
+    return d === null ? g : wet ? d : Math.max(d, g);
+  }
+  // one step of standing, falling or sinking; o.soaked counts seconds in the water
+  settle(o, dt) {
+    const f = this.floor(o.x, o.z, o.y);
+    o.y ??= f;
+    const level = this.sea.wet(o.x, o.z) ? this.sea.level.at(o.x, o.z) : -Infinity, in0 = o.y < level - 0.1;
+    if (o.y > f + 0.5 || (o.vy && o.y > f)) { o.vy = in0 ? -1.1 : (o.vy || 0) - 18 * dt; o.y += o.vy * dt; }
+    const k = (2.5 + Math.hypot(o.vx, o.vz) * 0.4) * dt;      // kerbs and joints are taken softly
+    if (o.y <= f || !o.vy) { o.y = o.vy ? f : Math.max(Math.min(f, o.y + k), o.y - k); o.vy = 0; }
+    o.soaked = in0 ? (o.soaked || 0) + dt : 0;
+    if (in0) { const k = Math.exp(-3 * dt); o.vx *= k; o.vz *= k; }
+  }
+
   // keep a circle out of walls and inside the district; returns the push direction or null
   push(o, r) {
     let nx = 0, nz = 0, hit = false;
     this.walls.each(o.x, o.z, r, (s) => {
+      if (s.rail) { const y = o.y ?? this.relief.at(o.x, o.z); if (y > s.h - 0.15 || y + 1.6 < s.lo) return; }      // above or below it
       const [cx, cz] = closest(s, o.x, o.z);
       const dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz);
       if (d >= r || d < 1e-6) return;
@@ -102,6 +142,7 @@ export class World {
     let best = 1;
     const dx = bx - ax, dz = bz - az;
     this.walls.each((ax + bx) / 2, (az + bz) / 2, Math.max(Math.abs(dx), Math.abs(dz)) / 2 + 0.1, (s) => {
+      if (s.rail) return;
       const ex = s.bx - s.ax, ez = s.bz - s.az, den = dx * ez - dz * ex;
       if (Math.abs(den) < 1e-9) return;
       const t = ((s.ax - ax) * ez - (s.az - az) * ex) / den;
@@ -127,7 +168,7 @@ export class World {
       const n = Math.max(1, Math.round(d * 1.5));
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2, p = { x: x + Math.cos(a) * d, z: z + Math.sin(a) * d };
-        if (Math.abs(p.x) > HALF - r || Math.abs(p.z) > HALF - r || this.inside(p.x, p.z)) continue;
+        if (Math.abs(p.x) > HALF - r || Math.abs(p.z) > HALF - r || this.inside(p.x, p.z) || this.sea.wet(p.x, p.z)) continue;
         const q = { ...p };
         this.push(q, r);
         if (Math.hypot(p.x - q.x, p.z - q.z) < 0.01) return p;
@@ -149,7 +190,7 @@ export function stepCar(c, ctl, dt, world) {
   if (ctl.gas > 0) vf += (vf < 0 ? 20 : 9.5 * Math.max(0, 1 - vf / 40)) * ctl.gas * dt;
   if (ctl.gas < 0) vf += (vf > 0.5 ? 22 : 7 * Math.max(0, 1 + vf / 9)) * ctl.gas * dt;
   // hills: slower up, faster down; a car left alone on a slope holds its brake
-  if (ctl.gas || Math.abs(vf) > 0.6) vf -= 6 * Math.max(-0.3, Math.min(0.3, (world.relief.at(c.x + fx, c.z + fz) - world.relief.at(c.x - fx, c.z - fz)) / 2)) * dt;
+  if (ctl.gas || Math.abs(vf) > 0.6) vf -= 6 * Math.max(-0.3, Math.min(0.3, (world.floor(c.x + fx, c.z + fz, c.y) - world.floor(c.x - fx, c.z - fz, c.y)) / 2)) * dt;
   const drag = (ctl.gas ? 0.05 : 0.55) + (ctl.hand ? 0.9 : 0);
   vf *= Math.exp(-drag * dt);
   if (!ctl.gas && Math.abs(vf) < 0.15) vf = 0;
@@ -164,7 +205,7 @@ export function stepCar(c, ctl, dt, world) {
   let impact = 0;
   for (const k of [CAR_AXLE, 0, -CAR_AXLE]) {
     const sx = Math.sin(c.yaw) * k, sz = Math.cos(c.yaw) * k;
-    const p = { x: c.x + sx, z: c.z + sz };
+    const p = { x: c.x + sx, z: c.z + sz, y: c.y };
     const n = world.push(p, CAR_R);
     if (!n) continue;
     c.x = p.x - sx; c.z = p.z - sz;
@@ -185,7 +226,7 @@ export function collideCars(cars) {
   let impact = 0;
   for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
     const a = cars[i], b = cars[j];
-    if (Math.abs(a.x - b.x) > 6 || Math.abs(a.z - b.z) > 6) continue;
+    if (Math.abs(a.x - b.x) > 6 || Math.abs(a.z - b.z) > 6 || Math.abs((a.y || 0) - (b.y || 0)) > 2) continue;
     for (const p of [CAR_AXLE, 0, -CAR_AXLE]) for (const q of [CAR_AXLE, 0, -CAR_AXLE]) {
       const dx = b.x + Math.sin(b.yaw) * q - a.x - Math.sin(a.yaw) * p;
       const dz = b.z + Math.cos(b.yaw) * q - a.z - Math.cos(a.yaw) * p;
@@ -256,7 +297,8 @@ export function placePed(p, world, me, minD, maxD) {
       pace: 1.1 + Math.random() * 0.7, down: 0, scared: 0, stuck: 0, vx: 0, vz: 0, alive: true });
     const [ox, oz] = lane(p);
     p.x = x + ox; p.z = z + oz;
-    if (world.inside(p.x, p.z)) continue;
+    p.y = world.floor(p.x, p.z, e.road.deck ? Infinity : undefined);
+    if (world.inside(p.x, p.z) || (world.sea.wet(p.x, p.z) && world.deck(p.x, p.z) === null)) continue;
     p.yaw = Math.atan2(p.to.x - p.from.x, p.to.z - p.from.z);
     return true;
   }
@@ -266,7 +308,7 @@ export function placePed(p, world, me, minD, maxD) {
 
 // people keep to the pavement: an offset to one side of the street axis
 function lane(p) {
-  const w = p.edge.road.drive ? p.edge.road.width / 2 + 1.1 : p.edge.road.width * 0.25;
+  const r = p.edge.road, w = Math.min(r.drive ? r.width / 2 + 1.1 : r.width * 0.25, r.deck ? r.half - 0.5 : 99);
   const dx = (p.to.x - p.from.x) / p.edge.len, dz = (p.to.z - p.from.z) / p.edge.len;
   return [-dz * w * p.side, dx * w * p.side];
 }
@@ -315,6 +357,8 @@ export function stepPed(p, dt, world, threats, cars = []) {
   p.x += dx * speed * dt; p.z += dz * speed * dt;
   for (const c of cars) if (!threats.includes(c)) pushFromCar(p, c);      // a fast car knocks down instead, see game.js
   world.push(p, PED_R);
+  const y = world.floor(p.x, p.z, p.y);
+  if (world.sea.wet(p.x, p.z) && y < world.sea.level.at(p.x, p.z)) { p.x = x0; p.z = z0; } else p.y = y;      // nobody walks into a river
   p.speed = Math.hypot(p.x - x0, p.z - z0) / dt;
   p.stuck = p.speed < speed * 0.3 ? p.stuck + dt : 0;
   if (p.stuck > 1.5) { [p.from, p.to] = [p.to, p.from]; p.side = -p.side; p.stuck = 0; p.turns = (p.turns || 0) + 1; }

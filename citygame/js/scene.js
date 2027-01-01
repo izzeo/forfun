@@ -8,6 +8,7 @@ import { buildSigns, ASPECT } from './signs.js';
 import { SHOT, roofColour } from './sat.js';
 import { Camera2 } from './post.js';
 import { Car, carParts } from './car.js';
+import { plant } from './trees.js';
 import { faithWalls, faithTop } from './faith.js';
 import { U, unfilm, dress, makeSky, hazy, canvas, texture, noise, leafShade, contact } from './look.js';
 import { sunAt, moodAt, Quality } from './light.js';
@@ -31,7 +32,7 @@ const ROOFS = [0x8a5a4a, 0x6f7a80, 0x93897a, 0x7c4c42, 0x5e6970];
 // depth and are pulled a little towards the camera, so they never flicker.
 function flat(color, order, extra = {}, look = null) {
   const m = new THREE.MeshLambertMaterial({ color, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 - order, ...extra });
-  if (look) dress(m, look);
+  if (look || U.tSea.value) dress(m, { ...look, shore: !!U.tSea.value });
   return (geo) => {
     const mesh = new THREE.Mesh(geo, m);
     mesh.renderOrder = order; mesh.receiveShadow = true; mesh.userData.ground = true;
@@ -193,8 +194,8 @@ function buildHouses(city, world, scene, photo, shot) {
   buildSigns(spots.sort((a, b) => Math.hypot(...a.a) - Math.hypot(...b.a)), scene);
   const mats = facadeMaterials();
   mats.roof = new THREE.MeshLambertMaterial({ vertexColors: true, map: photo });
-  if (!photo) dress(mats.roof, { detail: 'plaster', size: 3.5, strength: 0.8 });
-  mats.plain = dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), { detail: 'plaster', size: 3, strength: 0.5 });
+  if (!photo) dress(mats.roof, { detail: 'concrete', size: 4.5, strength: 0.8 });
+  mats.plain = dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), { detail: 'plaster', size: 3, strength: 0.8, bump: 0.6 });
   {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(dark.p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(dark.c, 4));
@@ -234,7 +235,7 @@ function buildTerrain(relief, scene, photo, look) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(slopes(p, relief), 3));
   g.setIndex(idx);
-  const mesh = new THREE.Mesh(g, dress(new THREE.MeshLambertMaterial({ color: 0xbab2a0 }), { detail: 'soil', size: 5, bump: 0.5 }));
+  const mesh = new THREE.Mesh(g, dress(new THREE.MeshLambertMaterial({ color: 0xbab2a0 }), { detail: 'soil', size: 5, bump: 0.5, shore: !!U.tSea.value }));
   mesh.userData.ground = true;  mesh.receiveShadow = true;
   scene.add(mesh);
   const f = new Flat(relief), h = HALF + MARGIN, span = h * 2, uv = [];
@@ -298,9 +299,9 @@ function buildGround(city, world, scene, photo) {
   const add = (color, order, fill, look = null) => { const f = new Flat(relief); fill(f); if (f.p.length) scene.add(flat(color, order, {}, look)(f.geo())); };
   const asphalt = { detail: 'asphalt', size: 4, gloss: 'wet', bump: 0.55 }, tiles = { detail: 'tiles', size: 3.2, strength: 0.8, gloss: 'wet', bump: 0.5 };
   if (!photo) Object.keys(COLORS).forEach((kind, i) => add(COLORS[kind], 1 + i, (f) => {
-    for (const a of city.areas) if (a.kind === kind) a.line ? f.ribbon(a.line, a.width) : f.ring(a.ring);
+    for (const a of city.areas) if (a.kind === kind && !a.sunk) a.line ? f.ribbon(a.line, a.width) : f.ring(a.ring);
   }, kind === 'water' ? { gloss: 'water' } : { detail: SURFACE[kind][0], size: SURFACE[kind][1], bump: 0.5, gloss: /parking|paved/.test(kind) ? 'wet' : null }));
-  const foot = city.roads.filter((r) => !r.drive), drive = city.roads.filter((r) => r.drive);
+  const foot = city.roads.filter((r) => !r.drive && !r.deck), drive = city.roads.filter((r) => r.drive && !r.deck);
   const small = (r) => /service|track/.test(r.kind);
   if (!photo) add(0xc9c3b6, 20, (f) => foot.forEach((r) => f.ribbon(r.pts, r.width)), tiles);
   if (!photo) add(0xc2bdb2, 21, (f) => drive.forEach((r) => small(r) || f.ribbon(r.pts, r.width + 4.2)), tiles);
@@ -323,7 +324,7 @@ function buildGround(city, world, scene, photo) {
   add(0xf1eee2, 25, (f) => {
     for (const n of world.nodes.values()) {
       const arms = n.out.filter((e) => e.road.drive && !small(e.road));
-      if (arms.length < 3) continue;
+      if (arms.length < 3 || arms.some((e) => e.road.deck)) continue;
       for (const e of arms) {
         const w = e.road.width, o = e.a === n ? e.b : e.a, d = Math.max(...arms.filter((q) => q !== e).map((q) => q.road.width)) / 2 + 2.6;
         if (w < 6 || e.len < d + 6) continue;
@@ -352,15 +353,15 @@ function buildGround(city, world, scene, photo) {
   scene.add(fence);
 }
 
-function buildTrees(city, world, scene, crowns) {
+function buildTrees(city, world, scene, crowns, kinds) {
   let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   // the crown map knows where trees really stand; without it parks are planted at random
   const list = [];
-  const water = city.areas.filter((a) => a.kind === 'water' && a.ring), signed = city.buildings.flatMap((b) => b.signs || []);      // names stay readable
+  const signed = city.buildings.flatMap((b) => b.signs || []);      // names stay readable
   const clear = (x, z) => {
     const s = world.street(x, z, 16, (r) => r.drive);
-    return !(s && s.d < s.road.width / 2 + 0.6) && !world.inside(x, z) && !signed.some((p) => Math.hypot(p.x - x, p.z - z) < 5) && !water.some((a) => inRing(x, z, a.ring));
+    return !(s && s.d < s.road.width / 2 + 0.6) && !world.inside(x, z) && !signed.some((p) => Math.hypot(p.x - x, p.z - z) < 5) && !world.sea.wet(x, z) && world.deck(x, z) === null;
   };
   for (const [x, z, h] of crowns || []) if (list.length < 6000 && clear(x, z)) list.push([x, z, h]);
   if (!list.length) list.push(...city.trees.slice(0, 2500));
@@ -375,12 +376,13 @@ function buildTrees(city, world, scene, crowns) {
       if (!inRing(x, z, a.ring) || world.inside(x, z)) continue;
       const s = world.street(x, z, 20);
       if (s && s.d < s.road.width / 2 + 2.5) continue;
-      if (city.areas.some((q) => q.kind === 'water' && q.ring && inRing(x, z, q.ring))) continue;
+      if (world.sea.wet(x, z) || world.deck(x, z) !== null) continue;
       list.push([x, z]);
     }
   }
   if (!list.length) return;
-  // near trees have a crown of several clumps, distant ones a single ball
+  if (kinds?.length) return plant(list, kinds, world, scene, rnd);
+  // models did not arrive: trees made by code. Near ones have a crown of several clumps, distant ones a single ball
   const trunk = new THREE.CylinderGeometry(0.13, 0.22, 2.9, 6).translate(0, 1.45, 0);
   const crown = (blobs, detail, twigs) => {
     const p = [], n = [], c = [], v = new THREE.Vector3();
@@ -445,7 +447,9 @@ function buildLamps(city, world, scene) {
         side = -side;
         const s = world.street(x, z, 14, (q) => q.drive);
         if (Math.abs(x) > HALF || Math.abs(z) > HALF || world.inside(x, z) || (s && s.d < s.road.width / 2 + 0.3)) continue;
-        spots.push([x, z, Math.atan2(dz * side, -dx * side)]);
+        const up = r.deck ? world.deck(x, z) : null;
+        if (up === null && world.sea.wet(x, z)) continue;
+        spots.push([x, z, Math.atan2(dz * side, -dx * side), up]);
       }
       rest -= l;
     }
@@ -457,27 +461,119 @@ function buildLamps(city, world, scene) {
   const pool = new THREE.MeshBasicMaterial({ map: spot, transparent: true, ...KEEP, blendDst: THREE.OneFactor, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -60, fog: false, toneMapped: false });
   const o = new THREE.Object3D(), v = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), at = world.relief;
   const M = [[pole, metal], [arm, metal], [head, bulb], [new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2), pool]].map(([g, m]) => { const q = new THREE.InstancedMesh(g, m, n); q.frustumCulled = false; scene.add(q); return q; });
-  spots.forEach(([x, z, yaw], i) => {
-    const y = at.at(x, z);
+  spots.forEach(([x, z, yaw, up], i) => {
+    const y = up ?? at.at(x, z);
     o.position.set(x, y, z); o.rotation.set(0, yaw, 0); o.updateMatrix();
     for (let k = 0; k < 3; k++) M[k].setMatrixAt(i, o.matrix);
     v.set(at.at(x - 5, z) - at.at(x + 5, z), 10, at.at(x, z - 5) - at.at(x, z + 5)).normalize();
+    if (up !== null) v.set(0, 1, 0);
     const px = x + Math.cos(yaw) * 2.2, pz = z - Math.sin(yaw) * 2.2;
-    o.position.set(px, at.at(px, pz) + 0.06, pz); o.quaternion.setFromUnitVectors(Y, v); o.updateMatrix(); M[3].setMatrixAt(i, o.matrix);
+    o.position.set(px, (up ?? at.at(px, pz)) + 0.06, pz); o.quaternion.setFromUnitVectors(Y, v); o.updateMatrix(); M[3].setMatrixAt(i, o.matrix);
   });
   M[3].renderOrder = 32;
   scene.userData.lamps = { pools: M[3], bulb };
 }
 
-export function buildCity(city, world, scene, { far = null, photo = null, sat = null } = {}) {
-  let map = null;
+// ------------------------------------------------------------------ rivers and bridges
+// collects flat pieces: four corners, a normal, a colour
+class Bits {
+  constructor() { this.p = []; this.n = []; this.c = []; }
+  quad(a, b, c, d, n, k) { for (const q of [a, b, c, a, c, d]) { this.p.push(...q); this.n.push(...n); this.c.push(...k); } }
+  // a beam from a to b: w wide, h high, standing on the line
+  beam(a, b, w, h, k, ends = false) {
+    const dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1, nx = dz / l, nz = -dx / l, o = w / 2;
+    const at = (q, s, y) => [q[0] + nx * o * s, q[1] + y, q[2] + nz * o * s];
+    this.quad(at(a, 1, 0), at(b, 1, 0), at(b, 1, h), at(a, 1, h), [nx, 0, nz], k); this.quad(at(b, -1, 0), at(a, -1, 0), at(a, -1, h), at(b, -1, h), [-nx, 0, -nz], k);
+    this.quad(at(a, 1, h), at(b, 1, h), at(b, -1, h), at(a, -1, h), [0, 1, 0], k); this.quad(at(a, -1, 0), at(b, -1, 0), at(b, 1, 0), at(a, 1, 0), [0, -1, 0], k);
+    if (ends) { this.quad(at(a, -1, 0), at(a, 1, 0), at(a, 1, h), at(a, -1, h), [-dx / l, 0, -dz / l], k); this.quad(at(b, 1, 0), at(b, -1, 0), at(b, -1, h), at(b, 1, h), [dx / l, 0, dz / l], k); }
+  }
+  geo() {
+    const g = new THREE.BufferGeometry();
+    for (const [k, v] of [['position', this.p], ['normal', this.n], ['color', this.c]]) g.setAttribute(k, new THREE.Float32BufferAttribute(v, 3));
+    return g;
+  }
+}
+const solid = (bits, scene, look, cast = true) => {
+  if (!bits.p.length) return;
+  const m = new THREE.Mesh(bits.geo(), dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), look));
+  m.castShadow = cast; m.receiveShadow = true; scene.add(m);
+};
+
+function buildWater(city, world, scene) {
+  const { sea, relief } = world, p = [], L = (i, j) => [i * GRID - REACH, sea.level.h[j * ((REACH * 2) / GRID + 1) + i], j * GRID - REACH];
+  for (const [i, j] of sea.cells) for (const q of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) p.push(...L(i + q[0], j + q[1]));
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(slopes(p, sea.level), 3));
+  const m = new THREE.Mesh(g, dress(new THREE.MeshLambertMaterial({ color: 0x3c6f70 }), { gloss: 'water' }));      // the sheet lies below the land and shows where the land is open
+  m.receiveShadow = true; m.userData.ground = true; scene.add(m);
+  // banks: a stone edge in town, a slope of earth elsewhere
+  const bank = new Bits(), stone = [0.42, 0.4, 0.36], earth = [0.3, 0.26, 0.17];
+  for (const { a, b, n } of sea.shores()) {
+    const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, town = world.street(mx, mz, 30), k = town ? stone : earth, dark = k.map((v) => v * 0.7);
+    const at = (q, o, y) => [q[0] + n[0] * o, y, q[1] + n[1] * o], ha = relief.at(...a), hb = relief.at(...b), la = sea.level.at(...a), lb = sea.level.at(...b);
+    const out = town ? 0.5 : 0.9, up = town ? 0.1 : 0.03, run = (town ? 0.25 : 0.9) * Math.min(3, Math.max(ha - la, hb - lb) + 0.5);
+    bank.quad(at(a, out, ha + up), at(b, out, hb + up), at(b, -0.3, hb + up), at(a, -0.3, ha + up), [0, 1, 0], k);
+    bank.quad(at(a, out, ha - 0.3), at(b, out, hb - 0.3), at(b, out, hb + up), at(a, out, ha + up), [n[0], 0, n[1]], k);
+    bank.quad(at(a, -0.3, ha + up), at(b, -0.3, hb + up), at(b, -0.3 - run, lb - 0.5), at(a, -0.3 - run, la - 0.5), [-n[0] * 0.8, 0.6, -n[1] * 0.8], dark);
+  }
+  solid(bank, scene, { detail: 'soil', size: 3, strength: 0.9 }, false);
+}
+
+function buildDecks(world, scene) {
+  if (!world.decks.length) return;
+  const road = new Bits(), walk = new Bits(), paint = new Bits(), body = new Bits(), one = [1, 1, 1], up = [0, 1, 0], stone = [0.5, 0.49, 0.46], rail = [0.55, 0.6, 0.62];
+  for (const d of world.decks) {
+    const w = d.way, drive = d.road.drive, half = d.half, inner = drive ? d.width / 2 : 0, thick = d.length > 20 ? 0.9 : 0.4;
+    // sideways direction at every point, so that neighbouring pieces meet
+    const side = w.map((q, i) => { const a = w[Math.max(0, i - 1)].p, b = w[Math.min(w.length - 1, i + 1)].p, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[1] - a[1]) / l, -(b[0] - a[0]) / l]; });
+    const at = (i, o, y = 0) => [w[i].p[0] + side[i][0] * o, w[i].h + y - d.sink, w[i].p[1] + side[i][1] * o];
+    let pier = 12, dash = 0;
+    for (let i = 1; i < w.length; i++) {
+      const j = i - 1, l = w[i].s - w[j].s, hard = w[j].solid || w[i].solid, lift = Math.max(w[j].h - w[j].g, w[i].h - w[i].g), strip = (bag, a, b, y = 0) => bag.quad(at(j, a, y), at(i, a, y), at(i, b, y), at(j, b, y), up, one);
+      if (drive) {
+        strip(road, -inner, inner);
+        for (const s of [1, -1]) { strip(walk, s * (inner + 0.25), s * half, d.beside.length ? -0.035 : 0); strip(paint, s * inner, s * (inner + 0.25), 0.01); }
+        if (inner > 3.2 && (dash = (dash + 1) % 2)) strip(paint, -0.09, 0.09, 0.015);
+      } else strip(walk, -half, half);
+      for (const s of [1, -1]) {
+        if (w[i].open[s > 0 ? 0 : 1]) continue;
+        const o = s * half, n = [side[i][0] * s, 0, side[i][1] * s], low = (k) => (hard ? w[k].g - w[k].h - 0.5 : -thick);
+        body.quad(at(j, o, low(j)), at(i, o, low(i)), at(i, o, 0.12), at(j, o, 0.12), n, stone);
+        body.quad(at(j, o, 0.12), at(i, o, 0.12), at(i, o - s * 0.25, 0.12), at(j, o - s * 0.25, 0.12), up, stone);
+        if (hard && lift < 0.8) continue;
+        const q = o - s * 0.12;
+        body.beam(at(j, q, 0.98), at(i, q, 0.98), 0.09, 0.09, rail); body.beam(at(j, q, 0.55), at(i, q, 0.55), 0.045, 0.045, rail);
+        for (let k = Math.ceil(l / 2.1), e = 0; e < k; e++) { const t = e / k, A = at(j, q, 0.1), B = at(i, q, 0.1), c = [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t]; body.beam([c[0] - 0.03, c[1], c[2]], [c[0] + 0.03, c[1], c[2]], 0.06, 0.9, rail); }
+      }
+      if (hard) { if (w[j].solid !== w[i].solid) { const k = w[j].solid ? i : j; body.quad(at(k, -half, w[k].g - w[k].h - 0.5), at(k, half, w[k].g - w[k].h - 0.5), at(k, half, -0.05), at(k, -half, -0.05), [(w[i].p[0] - w[j].p[0]) / l, 0, (w[i].p[1] - w[j].p[1]) / l], stone); } continue; }
+      body.quad(at(j, half, -thick), at(i, half, -thick), at(i, -half, -thick), at(j, -half, -thick), [0, -1, 0], stone);
+      // piers stand in the water or beside the streets below
+      if ((pier += l) < 24 || i > w.length - 4) continue;
+      const wet = world.sea.wet(...w[i].p), foot = wet ? world.sea.level.at(...w[i].p) - 1 : w[i].g - 0.5, below = world.street(...w[i].p, 20, (r) => !r.deck);
+      if (w[i].h - foot < 3 || (below && below.d < below.road.width / 2 + 1.2)) continue;
+      pier = 0;
+      const a = at(i, half * 0.8), b = at(i, -half * 0.8); a[1] = b[1] = foot; body.beam(a, b, 1.2, w[i].h - thick - foot, stone, true);
+      const c = at(i, half * 0.98, -thick - 0.6), e = at(i, -half * 0.98, -thick - 0.6); body.beam(c, e, 1.8, 0.6, stone, true);
+    }
+  }
+  const sheet = (bits, color, look) => { if (!bits.p.length) return; const m = new THREE.Mesh(bits.geo(), dress(new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }), look)); m.receiveShadow = true; m.userData.ground = true; scene.add(m); };
+  sheet(road, 0x74767a, { detail: 'asphalt', size: 4, gloss: 'wet', bump: 0.55 }); sheet(walk, 0xc2bdb2, { detail: 'tiles', size: 3.2, strength: 0.8, gloss: 'wet', bump: 0.5 }); sheet(paint, 0xe9e5da, {});
+  solid(body, scene, { detail: 'concrete', size: 3, strength: 0.9, bump: 0.6 });
+}
+
+export function buildCity(city, world, scene, { far = null, photo = null, sat = null, trees = null } = {}) {
+  const sea = world.sea; let map = null;
+  U.tSea.value = null;
+  if (sea.any) { const t = U.tSea.value = new THREE.DataTexture(sea.mask, 2000, 2000, THREE.RedFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true; }
   if (photo) { map = new THREE.CanvasTexture(photo); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; }
   buildTerrain(world.relief, scene, map || (sat?.shot ? groundTint(sat.shot) : null), map ? null : { detail: 'asphalt', size: 5, bump: 0.5, gloss: 'wet', yard: { ...yards(city, sat?.shot), span: (HALF + MARGIN) * 2 } });
   if (far) buildHorizon(far, world.relief.base, scene);
   buildGround(city, world, scene, map);
+  if (sea.any) buildWater(city, world, scene);
+  buildDecks(world, scene);
   buildLamps(city, world, scene);
   buildHouses(city, world, scene, map, sat?.shot);
-  scene.userData.trees = buildTrees(city, world, scene, sat?.trees);
+  scene.userData.trees = buildTrees(city, world, scene, sat?.trees, trees);
 }
 
 // ------------------------------------------------------------------ cars
@@ -499,11 +595,11 @@ export class Cars {
   }
   // only cars that can be seen are drawn: call begin, then set for each, then flush
   begin(camera) { for (const k of this.kinds) k.n = 0; this.dark = 0; this.eye = camera.position; this.dir = camera.getWorldDirection(this.dir || new THREE.Vector3()); }
-  set(i, c, relief) {
+  set(i, c, world) {
     const ex = c.x - this.eye.x, ez = c.z - this.eye.z, d = Math.hypot(ex, ez);
     if (d > 420 || (d > 30 && ex * this.dir.x + ez * this.dir.z < 0)) return;
     // stand on the slope: heights under the bumpers and under the doors
-    const sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), at = (f, l) => relief.at(c.x + sn * f + cs * l, c.z + cs * f - sn * l);
+    const sn = Math.sin(c.yaw), cs = Math.cos(c.yaw), air = c.vy ? 1e9 : 0, at = (f, l) => (air ? c.y : Math.max(c.y - 0.8, Math.min(c.y + 0.8, world.floor(c.x + sn * f + cs * l, c.z + cs * f - sn * l, c.y))));
     const f = at(1.35, 0), b = at(-1.35, 0), kind = this.kinds[d < 32 ? 0 : 1], k = kind.n++, { parts } = kind;
     this.e.set(Math.atan2(b - f, 2.7), c.yaw, Math.atan2(at(0, 0.8) - at(0, -0.8), 1.6), 'YXZ');
     this.m.makeRotationFromEuler(this.e).setPosition(c.x, (f + b) / 2, c.z);
@@ -590,7 +686,7 @@ export function makeStage(view) {
   let cell = '';
   const light = (x, y, z, car, dt) => {
     U.uTime.value += dt;
-    const k = `${Math.round(x / 20)},${Math.round(z / 20)},${quality.level}`;
+    const k = `${Math.round(x / 8)},${Math.round(z / 8)},${quality.level}`;
     if (k !== cell) { cell = k; scene.userData.trees?.(x, z, LEVELS[quality.level].near); }
     if (beam.visible) {
       const sn = car ? Math.sin(car.yaw) : 0, cs = car ? Math.cos(car.yaw) : 0;
