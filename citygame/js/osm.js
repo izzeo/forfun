@@ -29,7 +29,7 @@ export function buildQuery(lat, lon, half = HALF + MARGIN) {
     'way[building];relation[building][type=multipolygon];way[highway];' +
     'relation[natural=water];way[natural~"^(water|wood|sand|beach)$"];way[waterway~"^(river|canal|stream|riverbank)$"];' +
     'way[leisure~"^(park|garden|pitch|playground)$"];way[landuse~"^(grass|forest|meadow|cemetery|recreation_ground)$"];' +
-    `way[amenity=parking];node[natural=tree];way[barrier~"^(${Object.keys(BARRIER).join('|')})$"];node[barrier~"^(gate|lift_gate|swing_gate|entrance|kissing_gate)$"];` + PLACE_QUERY + ');out geom;';
+    `way[amenity=parking];node[natural=tree];node[highway=crossing];way[barrier~"^(${Object.keys(BARRIER).join('|')})$"];node[barrier~"^(gate|lift_gate|swing_gate|entrance|kissing_gate)$"];` + PLACE_QUERY + ');out geom;';
 }
 
 async function ask(url, body, signal) {
@@ -69,7 +69,7 @@ export async function fetchArea(lat, lon, onTry = () => {}) {
   const key = `/osm-cache/${lat.toFixed(4)},${lon.toFixed(4)}`;
   let store = null;
   try {
-    store = await caches.open('citygame-osm-v4');
+    store = await caches.open('citygame-osm-v5');
     const hit = await store.match(key);
     if (hit) return await hit.json();
   } catch { /* private mode or plain http: play without the cache */ }
@@ -213,7 +213,7 @@ function areaKind(t) {
 
 export function parse(json, lat0, lon0) {
   const P = projector(lat0, lon0), M = HALF + MARGIN;
-  const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [], places: [], fences: [], gates: [] };
+  const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [], places: [], fences: [], gates: [], crossings: [] };
   const line = (g) => (g || []).filter(Boolean).map(P);
   const near = (r) => r.some((p) => Math.abs(p[0]) < M && Math.abs(p[1]) < M);
   const partOf = new Set();
@@ -256,6 +256,7 @@ export function parse(json, lat0, lon0) {
     if (e.type === 'node') {
       const [x, z] = P(e);
       if (t.natural === 'tree' && Math.abs(x) < M && Math.abs(z) < M) city.trees.push([x, z]);
+      if (t.highway === 'crossing' && t.crossing !== 'no') city.crossings.push([x, z, t.crossing === 'unmarked' || t['crossing:markings'] === 'no' ? 'plain' : 'zebra']);
       if (/gate|entrance/.test(t.barrier || '')) city.gates.push([x, z]);
       continue;
     }
@@ -276,7 +277,7 @@ export function parse(json, lat0, lon0) {
       const lanes = num(t.lanes);
       const width = Math.min(30, Math.max(1.2, num(t.width) || (drive && lanes ? lanes * 3.3 + 0.6 : base)));
       for (const part of clipLine(pts, M)) {
-        city.roads.push({ pts: part, width, drive, kind: t.highway, name: t['name:ru'] || t.name || '', bridge: !!t.bridge && t.bridge !== 'no', layer: num(t.layer) ?? (t.bridge ? 1 : 0) });
+        city.roads.push({ pts: part, width, drive, kind: t.highway, name: t['name:ru'] || t.name || '', cross: t.footway === 'crossing' || t.path === 'crossing', bridge: !!t.bridge && t.bridge !== 'no', layer: num(t.layer) ?? (t.bridge ? 1 : 0) });
       }
       continue;
     }

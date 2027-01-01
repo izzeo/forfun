@@ -36,19 +36,16 @@ export class Town {
   // where a house is entered: the wall towards the nearest street
   door(b, x, z, o) {
     const { world } = this; if (x == null) { x = b.ring.reduce((s, p) => s + p[0], 0) / b.ring.length; z = b.ring.reduce((s, p) => s + p[1], 0) / b.ring.length; }
-    let edge = null, d = 60, sx = 0, sz = 0;
-    for (const e of world.edges) {
-      if (e.road.deck || /motorway|trunk|steps/.test(e.road.kind || '')) continue;
-      if (Math.min(e.a.x, e.b.x) > x + d || Math.max(e.a.x, e.b.x) < x - d || Math.min(e.a.z, e.b.z) > z + d || Math.max(e.a.z, e.b.z) < z - d) continue;
-      const [cx, cz] = closest({ ax: e.a.x, az: e.a.z, bx: e.b.x, bz: e.b.z }, x, z), l = Math.hypot(cx - x, cz - z); if (l < d) { d = l; edge = e; sx = cx; sz = cz; }
-    }
-    if (!edge) return null;
+    const near = world.walks.near(x, z, 60); if (!near.length) return null; let [, , sx, sz] = near[0];
     let wall = null, w = 1e9; const fx = o.home ? sx : x, fz = o.home ? sz : z;
     b.ring.forEach((p, i) => { const q = b.ring[(i + 1) % b.ring.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]); if (len < 1.6) return; let [cx, cz] = closest({ ax: p[0], az: p[1], bx: q[0], bz: q[1] }, fx, fz); const l = Math.hypot(cx - fx, cz - fz), k = clamp(((cx - p[0]) * (q[0] - p[0]) + (cz - p[1]) * (q[1] - p[1])) / len, 0.7, len - 0.7); cx = p[0] + ((q[0] - p[0]) * k) / len; cz = p[1] + ((q[1] - p[1]) * k) / len; if (l < w) { w = l; wall = [cx, cz, -(q[1] - p[1]) / len, (q[0] - p[0]) / len]; } });
     if (!wall) return null;
     let [wx, wz, nx, nz] = wall; if (world.inside(wx + nx * 0.5, wz + nz * 0.5)) { nx = -nx; nz = -nz; }
     const at = { x: wx + nx * 0.8, z: wz + nz * 0.8 }, y = world.relief.at(at.x, at.z);
-    if (world.inside(at.x, at.z) || world.sea.wet(at.x, at.z) || world.sight(at.x, y + 1, at.z, sx, y + 1, sz) < 1) return null;
+    if (world.inside(at.x, at.z) || world.sea.wet(at.x, at.z)) return null;
+    // the pavement it opens to: on this side of the street and with nothing in between
+    const way = world.walks.near(at.x, at.z, 50).slice(0, 12).find((l) => l[1].len > 2 && !l[1].road.deck && world.sight(at.x, y + 1, at.z, l[2], y + 1, l[3]) === 1 && !world.walks.over(at.x, at.z, l[2], l[3])); if (!way) return null;
+    const edge = way[1]; [, , sx, sz] = way;
     return { ...o, ...at, in: [wx - nx * 0.6, wz - nz * 0.6], edge, sx, sz };
   }
 
@@ -57,14 +54,15 @@ export class Town {
     const { go } = hours((this.hour + r.shift + 24) % 24), w = { ...go }; if (!r.work) w.work = 0; if (!r.home) w.home = 0; if (r.mind.fear > 0.5) w.home += 6; if (r.mind.sad > 0.5) w.home += 2;
     if (r.was) w[r.was] *= 0.25;
     let k = Math.random() * Object.values(w).reduce((a, b) => a + b, 0), kind = 'stroll'; for (const q in w) { k -= w[q]; if (k < 0) { kind = q; break; } }
-    let g = null;
-    if (kind === 'work') g = r.work; else if (kind === 'home') g = r.home;
-    else if (kind !== 'stroll') { const test = kind === 'food' ? LEISURE : ERRAND, l = this.places.filter((q) => test.test(q.group) && q !== r.last).map((q) => [Math.hypot(q.x - p.x, q.z - p.z) * (0.6 + Math.random()), q]).sort((a, b) => a[0] - b[0]); g = l[0]?.[1] || null; }
-    if (g && Math.hypot(g.x - p.x, g.z - p.z) > 300) g = null;
-    r.goalKind = g ? kind : 'stroll'; p.goal = p.route = null;
-    if (!g) { r.rove = this.t + 60 + Math.random() * 90; return; }
-    if (g.edge === p.edge) p.route = []; else p.route = this.world.route(p.to, g.edge);
-    if (p.route) p.goal = g; else r.rove = this.t + 40;
+    let l = []; if (kind === 'work') l = [r.work]; else if (kind === 'home') l = [r.home];
+    else if (kind !== 'stroll') { const test = kind === 'food' ? LEISURE : ERRAND; l = this.places.filter((q) => test.test(q.group) && q !== r.last).map((q) => [Math.hypot(q.x - p.x, q.z - p.z) * (0.6 + Math.random()), q]).sort((a, b) => a[0] - b[0]).slice(0, 8).map((q) => q[1]); }
+    p.goal = p.route = null; r.goalKind = 'stroll';
+    for (const g of l) {      // on foot along the pavements, so a near house over the river may be a long way
+      if (!g || Math.hypot(g.x - p.x, g.z - p.z) > 300) continue;
+      const way = g.edge === p.edge ? [] : this.world.walks.route(p.to, g.edge); if (!way || way.some((e) => e.shut || e.wild) || way.reduce((s, e) => s + e.len, 0) > 600) continue;
+      p.route = way; p.goal = g; r.goalKind = kind; return;
+    }
+    r.rove = this.t + 50 + Math.random() * 90;
   }
   // gives a body to somebody: on the street out of sight, or out of a door
   enter(p, early) {
@@ -74,7 +72,7 @@ export class Town {
     const d = r.inside; let ok = false; p.who = null;
     if (d && !early && Math.hypot(d.x - me.x, d.z - me.z) < 150) {
       const e = d.edge, f = Math.random() < 0.5;
-      Object.assign(p, { from: f ? e.a : e.b, to: f ? e.b : e.a, edge: e, side: Math.random() < 0.5 ? 1 : -1, down: 0, scared: 0, stuck: 0, stun: 0, pause: 0, foe: null, fear: null, vx: 0, vz: 0, vy: 0, goal: null, route: null, alive: true, turns: 0, x: d.in[0], z: d.in[1], yaw: Math.atan2(d.x - d.in[0], d.z - d.in[1]), via: [{ x: d.x, z: d.z, pass: true }, { x: d.sx + (d.x - d.sx) * 0.25, z: d.sz + (d.z - d.sz) * 0.25 }] });
+      Object.assign(p, { from: f ? e.a : e.b, to: f ? e.b : e.a, edge: e, keep: 0.1 + Math.random() * 0.9, hold: 0, lost: false, down: 0, scared: 0, stuck: 0, stun: 0, pause: 0, foe: null, fear: null, vx: 0, vz: 0, vy: 0, goal: null, route: null, alive: true, turns: 0, x: d.in[0], z: d.in[1], yaw: Math.atan2(d.x - d.in[0], d.z - d.in[1]), via: [{ x: d.x, z: d.z, pass: true }, { x: d.sx, z: d.sz }] });
       p.y = this.world.floor(d.x, d.z); ok = true;
     } else for (let i = 0; i < 5 && !ok; i++) { ok = placePed(p, this.world, me, early ? 6 : 55, 150); if (ok && !early && i < 4 && this.seen(p)) ok = false; }
     if (!ok) { p.alive = false; return false; }
@@ -177,7 +175,7 @@ export class Town {
       if (p.pause > 0 || this.t < r.chat || p.edge.road.deck) continue;
       for (let j = i + 1; j < peds.length; j++) {
         const q = peds[j], o = q.who; if (!q.alive || !o || o.chatting || q.pause > 0 || q.foe || q.scared || q.down > 0 || q.via || this.t < o.chat || Math.abs(p.x - q.x) > 2.6 || Math.abs(p.z - q.z) > 2.6 || Math.abs(p.y - q.y) > 1) continue;
-        const on = this.world.street(p.x, p.z, 12, (w) => w.drive); if (on && on.d < on.road.width / 2) continue;      // not in the middle of the road
+        if (p.edge.kind === 'cross' || q.edge.kind === 'cross' || this.world.walks.busy(p.x, p.z) || this.world.walks.busy(q.x, q.z)) continue;      // not in the middle of the road
         if (Math.random() < (r.friends.has(o) ? 0.9 : 0.25 + 0.35 * (r.mind.warm + o.mind.warm) / 2 + (top(r.mind, this.t, true) ? 0.25 : 0))) this.meet(p, q); else r.chat = o.chat = this.t + 8; break;
       }
     }

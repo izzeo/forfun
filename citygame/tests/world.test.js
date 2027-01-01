@@ -432,7 +432,7 @@ test('the district learns what the player did and remembers it next time', () =>
   const next = district(memory).t; assert.equal(next.people[r.id].name, r.name); assert.ok(next.people[r.id].mind.bond < -0.2);
 });
 test('the way along the streets joins up', () => {
-  const { w } = district(), from = w.edges[0].a, goal = w.edges.filter((e) => e.road.drive).at(-1), way = w.route(from, goal); let n = from; assert.ok(way.length > 3); assert.equal(way.at(-1), goal);
+  const { w } = district(), from = w.walks.good[0].a, goal = w.walks.good.filter((e) => w.walks.route(from, e)).at(-1), way = w.walks.route(from, goal); let n = from; assert.ok(way.length > 3); assert.equal(way.at(-1), goal);
   for (const e of way) { assert.ok(n.out.includes(e)); n = e.a === n ? e.b : e.a; }
 });
 
@@ -474,4 +474,30 @@ test('one can stand on a car and on a low flat roof and get down again', () => {
 test('fences from the map stop at streets and gates', () => {
   const road = { pts: [[0, -50], [0, 50]], width: 6, drive: true, type: 'residential' }, c = { buildings: [], roads: [road], areas: [], trees: [], fences: [{ pts: [[-30, 0], [30, 0]], kind: 'fence', height: 1.6 }], gates: [[20, 0]] }, w = new World(c), l = raise(c, w);
   assert.ok(l.length > 8); for (const p of l) { const x = (p.ax + p.bx) / 2; assert.ok(Math.abs(x) > 3 && Math.abs(x - 20) > 2, `${x}`); }
+});
+
+// ---- pavements and crossings
+import { Walks, small } from '../js/walk.js';
+const cityOf = (roads, more = {}) => new World({ buildings: [], areas: [], trees: [], roads: roads.map((r) => ({ width: 9, drive: true, kind: 'residential', name: '', ...r })), ...more });
+const walker = (w, l, o = {}) => ({ x: l.a.x, z: l.a.z, y: 0, yaw: 0, from: l.a, to: l.b, edge: l, keep: 0.5, pace: 1.4, down: 0, scared: 0, stuck: 0, stun: 0, pause: 0, vx: 0, vz: 0, alive: true, hp: 100, ...o });
+
+test('a street has two pavements; one gets over only at the junction', () => {
+  const w = cityOf([{ pts: [[-600, 0], [0, 0]] }, { pts: [[0, 0], [600, 0]] }, { pts: [[0, 0], [0, 600]] }]), k = w.walks;
+  assert.equal(k.zebras.length, 3); for (const l of k.good) for (const t of [0.1, 0.5, 0.9]) assert.ok(!k.busy(l.a.x + (l.b.x - l.a.x) * t, l.a.z + (l.b.z - l.a.z) * t));
+  const a = k.near(-80, 6)[0][1], b = k.near(-80, -6)[0][1]; assert.notEqual(a, b); const way = k.route(a.a, b); assert.equal(way.filter((l) => l.kind === 'cross').length, 1); assert.ok(way.find((l) => l.kind === 'cross').zebra);
+});
+test('a crossing from the map is used in the middle of a street, an unpainted one has no zebra', () => {
+  for (const [kind, n] of [['zebra', 1], ['plain', 0]]) { const w = cityOf([{ pts: [[-600, 0], [0, 0], [600, 0]] }], { crossings: [[0, 0, kind]] }); assert.equal(w.walks.zebras.length, n); assert.equal(w.walks.links.filter((l) => l.kind === 'cross').length, 1); }
+  const c = parse({ elements: [{ type: 'node', lat: 38, lon: 68, tags: { highway: 'crossing', crossing: 'uncontrolled' } }] }, 38, 68); assert.equal(c.crossings[0][2], 'zebra'); assert.match(buildQuery(38, 68), /highway=crossing/);
+});
+test('at the kerb one waits for a car and then crosses', () => {
+  const w = cityOf([{ pts: [[-600, 0], [0, 0], [600, 0]] }], { crossings: [[0, 0, 'zebra']] }), l = w.walks.links.find((e) => e.kind === 'cross'), p = walker(w, l, { hold: 0.2, held: 0 }), c = car({ x: -25, z: 0, yaw: Math.PI / 2, vx: 9 });
+  for (let i = 0; i < 60; i++) { c.x += c.vx / 30; stepPed(p, 1 / 30, w, [c], [], []); } assert.ok(Math.hypot(p.x - l.a.x, p.z - l.a.z) < 0.2, 'waits');
+  for (let i = 0; i < 300 && p.edge === l; i++) stepPed(p, 1 / 30, w, [], [], []); assert.notEqual(p.edge, l); assert.ok(Math.hypot(p.x - l.b.x, p.z - l.b.z) < 2.5);
+});
+test('residents keep off the roadway except on crossings', () => {
+  const { w, run } = district(); let n = 0, on = 0; run(120, (p) => { n++; if (p.edge.kind !== 'cross' && w.walks.busy(p.x, p.z, 0.5)) on++; }); assert.ok(on / n < 0.01, `${on} of ${n}`);
+});
+test('after a fright people come back to the pavement', () => {
+  const w = cityOf([{ pts: [[-600, 0], [600, 0]] }]), l = w.walks.good[0], p = walker(w, l, { x: 3, z: 0.5, lost: true }); for (let i = 0; i < 240; i++) stepPed(p, 1 / 30, w, [], [], []); assert.ok(!w.walks.busy(p.x, p.z), `${p.x} ${p.z}`);
 });

@@ -314,26 +314,18 @@ function buildGround(city, world, scene, photo) {
       const [ax, az] = r.pts[i - 1], [bx, bz] = r.pts[i], l = Math.hypot(bx - ax, bz - az);
       const dx = (bx - ax) / l, dz = (bz - az) / l;
       for (let s = r.width; s + 3 < l - r.width; s += 8) {
+        if (world.walks.zebras.some((q) => Math.abs(q.x - ax - dx * (s + 1.5)) < 3.6 && Math.abs(q.z - az - dz * (s + 1.5)) < 3.6)) continue;
         const nx = dz * 0.09, nz = -dx * 0.09, a = [ax + dx * s, az + dz * s], b = [a[0] + dx * 3, a[1] + dz * 3];
         const a2 = [a[0] - nx, a[1] - nz], b1 = [b[0] + nx, b[1] + nz];
         f.tri([a[0] + nx, a[1] + nz], a2, b1); f.tri(b1, a2, [b[0] - nx, b[1] - nz]);
       }
     }
   }));
-  // zebra crossings before junctions of real streets
+  // zebra crossings: the same ones people use
   add(0xf1eee2, 25, (f) => {
-    for (const n of world.nodes.values()) {
-      const arms = n.out.filter((e) => e.road.drive && !small(e.road));
-      if (arms.length < 3 || arms.some((e) => e.road.deck)) continue;
-      for (const e of arms) {
-        const w = e.road.width, o = e.a === n ? e.b : e.a, d = Math.max(...arms.filter((q) => q !== e).map((q) => q.road.width)) / 2 + 2.6;
-        if (w < 6 || e.len < d + 6) continue;
-        const dx = (o.x - n.x) / e.len, dz = (o.z - n.z) / e.len;
-        for (let k = -w / 2 + 0.6; k < w / 2 - 0.4; k += 1.1) {
-          const at = (s, t) => [n.x + dx * (d + s) + dz * (k + t), n.z + dz * (d + s) - dx * (k + t)];
-          f.tri(at(0, 0.5), at(0, 0), at(3, 0.5)); f.tri(at(3, 0.5), at(0, 0), at(3, 0));
-        }
-      }
+    for (const { x, z, dx, dz, w } of world.walks.zebras) for (let k = -w / 2 + 0.6; k < w / 2 - 0.4; k += 1.1) {
+      const at = (s, t) => [x + dx * s + dz * (k + t), z + dz * s - dx * (k + t)];
+      f.tri(at(-1.5, 0.5), at(-1.5, 0), at(1.5, 0.5)); f.tri(at(1.5, 0.5), at(-1.5, 0), at(1.5, 0));
     }
   });
   // the border of the district

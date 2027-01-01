@@ -1,5 +1,6 @@
 // Collisions, the street graph and the rules of movement. No graphics here,
 // so all of it can be tested in Node.
+import { Walks, small, calmStreet } from './walk.js';
 import { HALF, inRing } from './osm.js';
 import { Relief } from './relief.js';
 import { Sea, buildDecks, BED } from './water.js';
@@ -152,19 +153,7 @@ export class World {
   // a tree trunk or a lamp post; y: what it stands on, when that is a bridge
   post(x, z, r, y = null) { const s = { ax: x, az: z, bx: x, bz: z, r }; this.walls.add(y === null ? s : { ...s, rail: true, lo: y - 1, h: y + 6 }); }
 
-  // the way along the streets from a crossing to a street: a list of streets, or null
-  route(from, goal, most = 2500) {
-    const cost = new Map([[from, 0]]), came = new Map(), heap = [[0, from]], h = (n) => Math.hypot(n.x - goal.a.x, n.z - goal.a.z);
-    const put = (v) => { let i = heap.push(v) - 1; while (i) { const j = (i - 1) >> 1; if (heap[j][0] <= v[0]) break; heap[i] = heap[j]; i = j; } heap[i] = v; };
-    const take = () => { const t = heap[0], v = heap.pop(); if (heap.length) { let i = 0; for (;;) { let j = 2 * i + 1; if (j >= heap.length) break; if (j + 1 < heap.length && heap[j + 1][0] < heap[j][0]) j++; if (heap[j][0] >= v[0]) break; heap[i] = heap[j]; i = j; } heap[i] = v; } return t; };
-    const done = new Set();
-    while (heap.length && most--) {
-      const [, n] = take(); if (done.has(n)) continue; done.add(n);
-      if (n === goal.a || n === goal.b) { const way = [goal]; for (let q = n; came.has(q);) { const e = came.get(q); way.unshift(e); q = e.a === q ? e.b : e.a; } return way; }
-      for (const e of n.out) { const o = e.a === n ? e.b : e.a, c = cost.get(n) + e.len; if (e !== goal && c < (cost.get(o) ?? Infinity)) { cost.set(o, c); came.set(o, e); put([c + h(o) * 0.95, o]); } }
-    }
-    return null;
-  }
+  get walks() { return (this.paths ??= new Walks(this)); }
 
   sight(ax, ay, az, bx, by, bz) {
     let best = 1;
@@ -346,13 +335,13 @@ export function steer(p, dx, dz, speed, dt, world, people, cars) {
 }
 
 export function placePed(p, world, me, minD, maxD) {
-  for (let i = 0; i < 40 && world.edges.length; i++) {
-    const e = pick(world.edges), t = Math.random();
+  for (let i = 0; i < 60 && world.walks.good.length; i++) {
+    const e = pick(world.walks.good), t = Math.random();
     const x = e.a.x + (e.b.x - e.a.x) * t, z = e.a.z + (e.b.z - e.a.z) * t;
     const d = Math.hypot(x - me.x, z - me.z);
     if (d < minD || d > maxD) continue;
     const fwd = Math.random() < 0.5;
-    Object.assign(p, { from: fwd ? e.a : e.b, to: fwd ? e.b : e.a, edge: e, side: Math.random() < 0.5 ? 1 : -1,
+    Object.assign(p, { from: fwd ? e.a : e.b, to: fwd ? e.b : e.a, edge: e, keep: 0.1 + Math.random() * 0.9, hold: 0, lost: false,
       pace: 1.1 + Math.random() * 0.7, down: 0, scared: 0, stuck: 0, stun: 0, pause: 0, foe: null, fear: null, hp: 100, brave: Math.random() < 0.35, route: null, goal: null, via: null, think: 0, bend: 0, bent: 0, hx: 0, hz: 0, vy: 0, vx: 0, vz: 0, alive: true });
     const [ox, oz] = lane(p);
     p.x = x + ox; p.z = z + oz;
@@ -365,11 +354,15 @@ export function placePed(p, world, me, minD, maxD) {
   return false;
 }
 
-// people keep to the pavement: an offset to one side of the street axis
+// people do not walk in single file: everyone keeps a little to one side, and to the right of those who come the other way
 function lane(p) {
-  const r = p.edge.road, w = Math.min(r.drive ? r.width / 2 + 1.1 : r.width * 0.25, r.deck ? r.half - 0.5 : 99);
-  const dx = (p.to.x - p.from.x) / p.edge.len, dz = (p.to.z - p.from.z) / p.edge.len;
-  return [-dz * w * p.side, dx * w * p.side];
+  const e = p.edge, w = (e.road.deck ? 0.2 : e.kind === 'cross' ? 1.2 : e.kind === 'path' ? Math.min(1, e.road.width * 0.3) : small(e.road) ? 0.2 : 0.55) * (p.keep ?? 0.5);
+  return [(-(p.to.z - p.from.z) / e.len) * w, ((p.to.x - p.from.x) / e.len) * w];
+}
+// back to the nearest pavement after a fright or a fight
+function attach(p, world) {
+  const l = world.walks.near(p.x, p.z)[0]; p.route = p.goal = p.via = null; p.lost = false; if (!l) return;
+  const e = l[1], f = (e.b.x - e.a.x) * Math.sin(p.yaw) + (e.b.z - e.a.z) * Math.cos(p.yaw) > 0; Object.assign(p, { edge: e, from: f ? e.a : e.b, to: f ? e.b : e.a });
 }
 
 // threats: cars on the move, people jump aside; cars: everything they cannot walk through
@@ -385,14 +378,14 @@ export function stepPed(p, dt, world, threats, cars = [], people = []) {
     if (p.down <= 0 && !p.foe) p.scared = 6;
     return;
   }
-  let dx, dz, speed = p.pace;
+  let dx, dz, speed = p.pace; if (p.foe) p.lost = true;
   p.scared = Math.max(0, p.scared - dt);
   if (p.stun > 0) { p.stun -= dt; p.x += p.vx * dt; p.z += p.vz * dt; const k = Math.exp(-6 * dt); p.vx *= k; p.vz *= k; world.push(p, PED_R); p.speed = 0; return; }
   if (p.pause > 0 && !p.scared && !p.foe) { p.pause -= dt; p.speed = 0; if (p.face) p.yaw = turnTo(p.yaw, Math.atan2(p.face.x - p.x, p.face.z - p.z), Math.min(1, dt * 7)); if (!threats.length) return; }      // stands and talks
   let flee = null, pass = false;
   for (const c of threats) {
     const ex = p.x - c.x, ez = p.z - c.z, d = Math.hypot(ex, ez), v = Math.hypot(c.vx, c.vz);
-    if (v > 5 && d < 5 + v * 0.7 && c.vx * ex + c.vz * ez > 0) { flee = [ex, ez, c]; break; }
+    if (v > 5 && d < 5 + v * 0.7 && c.vx * ex + c.vz * ez > 0 && Math.abs(c.vz * ex - c.vx * ez) / v < 3.2) { flee = [ex, ez, c]; break; }
   }
   if (flee) {
     // jump aside, across the path of the car
@@ -406,18 +399,23 @@ export function stepPed(p, dt, world, threats, cars = [], people = []) {
     if (d < (pass ? 0.12 : 0.55)) { p.via.shift(); if (!p.via.length && p.goal?.in) { p.alive = false; p.entered = p.goal; } return; }
     if (!pass && p.stuck > 1.2) { p.stuck = 0; p.via = null; p.goal = p.route = null; return; }
   } else {
-    if (p.scared) p.via = null;
+    if (p.scared) { p.via = null; p.lost = true; } else if (p.lost) attach(p, world);
     const g = p.goal, [ox, oz] = lane(p);
     if (g && p.edge === g.edge && !p.scared && Math.abs((g.sx - p.x) * (p.to.x - p.from.x) + (g.sz - p.z) * (p.to.z - p.from.z)) / p.edge.len < 1) { p.via = [{ x: g.x, z: g.z }, { x: g.in[0], z: g.in[1], pass: true }]; return; }
-    dx = p.to.x + ox - p.x; dz = p.to.z + oz - p.z;
+    // along the pavement: to a point a few steps ahead on its line, so that one comes back after going round something
+    const ux = (p.to.x - p.from.x) / p.edge.len, uz = (p.to.z - p.from.z) / p.edge.len, left = (p.to.x - p.x) * ux + (p.to.z - p.z) * uz, k = Math.max(0, Math.min(p.edge.len, left) - 3.5);
+    if (p.hold > 0) {      // at the kerb: look round and let the cars pass
+      p.hold -= dt; p.held = (p.held || 0) + dt; p.speed = 0; p.yaw = turnTo(p.yaw, Math.atan2(ux, uz), Math.min(1, dt * 6));
+      if (p.hold <= 0 && p.held < 15 && !p.scared && !world.walks.free(p.edge, threats)) p.hold = 0.5; if (p.hold > 0 && !p.scared) return; p.hold = 0;
+    }
+    if (p.edge.kind === 'cross') speed *= 1.15;
+    dx = p.to.x + ox - ux * k - p.x; dz = p.to.z + oz - uz * k - p.z;
     const d = Math.hypot(dx, dz);
-    if (d < 1.2) {
-      const ways = p.to.out.filter((e) => e !== p.edge);
+    if (left < 0.5 && d < 1.8 || d < 0.45) {
       if (p.scared) p.route = null;
-      const next = p.route?.shift(), e = next && p.to.out.includes(next) ? next : ways.length ? pick(ways) : p.edge; if (next !== e) p.route = null;
+      const next = p.route?.shift(), e = next && p.to.out.includes(next) ? next : world.walks.turn(p); if (next !== e) p.route = null;
       const from = p.to;
-      if (e === p.edge) p.side = -p.side;
-      p.from = from; p.to = e.a === from ? e.b : e.a; p.edge = e;
+      p.from = from; p.to = e.a === from ? e.b : e.a; if (e.kind === 'cross' && p.edge.kind !== 'cross' && !p.scared) { p.hold = calmStreet(e.road) ? 0.05 : 0.3 + Math.random() * 0.6; p.held = 0; } p.edge = e;
       if (!p.scared && !p.who && Math.random() < 0.3) p.pause = 5 + Math.random() * 12;
       return;
     }
@@ -443,6 +441,6 @@ export function stepPed(p, dt, world, threats, cars = [], people = []) {
   if (world.sea.wet(p.x, p.z) && y < world.sea.level.at(p.x, p.z)) { p.x = x0; p.z = z0; } else p.y = y;      // nobody walks into a river
   p.speed = Math.hypot(p.x - x0, p.z - z0) / dt;
   p.stuck = !p.foe && p.speed < speed * 0.3 ? p.stuck + dt : 0;
-  if (p.stuck > 1.5) { [p.from, p.to] = [p.to, p.from]; p.side = -p.side; p.stuck = 0; p.route = null; p.turns = (p.turns || 0) + 1; }
+  if (p.stuck > 1.5) { if (!p.scared && p.edge && !p.via) world.walks.jam(p.edge); p.goal = null; [p.from, p.to] = [p.to, p.from]; p.stuck = 0; p.route = null; p.turns = (p.turns || 0) + 1; }
   if (p.turns > 3) { p.turns = 0; p.alive = false; }
 }
