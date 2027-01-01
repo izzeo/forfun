@@ -78,7 +78,7 @@ async function play(city, extra = {}) {
     const game = startGame(city, input, { ...extra, sound });
     input.attach($('#view'), $('#stick'), $('#stick i'));
     for (const n of ['run', 'gas', 'brake', 'hand', 'hit', 'act']) input.button($('#' + n), n);
-    $('#hint').textContent = 'WASD или стрелки: движение · Shift: бег · E: сесть и выйти · Q: удар · R: радио · M: звук · Пробел: занос · мышь: камера';
+    $('#hint').textContent = 'WASD или стрелки: движение · Shift: бег · E: сесть, выйти, заговорить · Q: удар · R: радио · M: звук · Пробел: занос · мышь: камера';
     setTimeout(() => { $('#hint').hidden = true; }, 12000);
     show(null);
     const by = ['© OpenStreetMap', extra.relief && !extra.relief.flat && 'USGS', extra.photo && 'Powered by Esri', extra.sat?.houses && 'TUM', extra.sat?.trees && 'Meta', extra.sat?.shot && 'Copernicus'];

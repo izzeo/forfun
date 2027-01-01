@@ -36,6 +36,7 @@ export class Fight {
   }
 
   strike(p, from, b) {      // p gets a blow
+    if (from === this.me) this.on.blow?.(p, b); else if (p === this.me) this.on.paid?.(from, b.harm * 0.5 >= p.hp);
     const dx = p.x - from.x, dz = p.z - from.z, me = p === this.me; p.hp -= me ? b.harm * 0.5 : b.harm; this.on.sound(b.fell ? 'heavy' : 'punch', p);
     if (b.fell || p.hp <= 0) {
       const out = p.hp <= 0; this.fell(p, dx, dz, 2.6, out ? (me ? 2.2 : 7) : 1.2);
@@ -80,12 +81,11 @@ export class Fight {
         continue;
       }
       // those who stand make gestures
-      const want = p.pause > 0 && !p.scared ? (p.gesture ||= ['talk', 'talk', 'angry'][Math.floor(Math.random() * 3)]) : null;
-      if (!want) p.gesture = null;
+      const want = p.pause > 0 && !p.scared ? (p.gesture === 'idle' ? null : (p.gesture ||= ['talk', 'talk', 'angry'][Math.floor(Math.random() * 3)])) : null;
       if (want !== p.shown && p.stun <= 0) { p.shown = want; on.play(p, want, { grow: 0.4 }); }
     }
     // fists stay up while somebody is after the player
     const ready = !this.busy && !me.car && (foes > 0 || this.calm < 2.5) && Math.hypot(me.vx, me.vz) < 0.6;
-    if (!this.busy) on.play(me, ready ? 'guard' : null);
+    if (!this.busy) { me.talk = Math.hypot(me.vx, me.vz) < 0.4 ? Math.max(0, (me.talk || 0) - dt) : 0; on.play(me, ready ? 'guard' : me.talk > 0 ? 'talk' : null); }
   }
 }

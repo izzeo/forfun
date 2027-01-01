@@ -17,6 +17,9 @@ const empty = new World({ buildings: [], roads: [], areas: [], trees: [] });
 import { newMotor, runMotor, squeal, onAir, GEARS } from '../js/motor.js';
 import { Fight, RISE } from '../js/fight.js';
 import { crush, limp, smoulder } from '../js/damage.js';
+import { newMind, live, gossip, sorry, calm, remember, top } from '../js/mind.js';
+import { Town, hours } from '../js/town.js';
+import { phrase, SAY } from '../js/words.js';
 import { readFileSync } from 'node:fs';
 
 test('map answer becomes metres with north up', () => {
@@ -401,4 +404,34 @@ test('the file of movements is whole', () => {
   const b = readFileSync(new URL('../models/people/moves.bin', import.meta.url)), n = b.readUInt32LE(0), h = JSON.parse(b.subarray(4, 4 + n).toString()), all = Object.values(h.clips).reduce((s, c) => s + c.frames, 0);
   assert.equal(b.length, 4 + n + all * 22 * 8 + all * 6); assert.equal(h.parent.length, 22); assert.equal(Object.keys(h.joints).length, 31);
   for (const [k, c] of Object.entries(h.clips)) assert.ok(c.seconds > 0.2 && c.frames > 2, k);
+});
+
+const half = () => 0.5;
+test('a blow is remembered, retold weaker, forgiven with time', () => {
+  const a = newMind(half), b = newMind(half), e = { id: 1, kind: 'ran', mag: 1, place: 'Кафе' };
+  assert.ok(live(a, e, 'self', 0)); assert.ok(a.bond < -0.5 && a.fear > 0.5);
+  assert.ok(gossip(a, b, 1)); assert.ok(b.bond < 0 && b.bond > a.bond); assert.ok(!gossip(a, b, 2)); assert.equal(top(b, 2).how, 'heard');
+  const was = a.bond; calm(a, 600); assert.ok(a.bond > was && a.fear < 0.01); assert.ok(sorry(a, 600, 0)); assert.ok(a.bond > -0.1);
+  for (let i = 2; i < 30; i++) remember(b, { id: i, kind: 'hit', mag: i / 30, how: 'saw' }, i); assert.equal(b.mems.length, 8);
+});
+test('phrases have no holes', () => { for (const k in SAY) for (let i = 0; i < 12; i++) for (const sex of ['f', 'm']) assert.doesNotMatch(phrase(k, { sex, hi: 'Салом!', news: 'а', place: 'б', goal: 'в', work: 'г' }), /[{}]|undefined/); });
+const district = (memory = null) => {
+  const c = parse(demoArea(LAT, LON), LAT, LON); c.lat = LAT; c.lon = LON; const w = new World(c), me = { ...w.freeSpot(0, 0), y: 0, yaw: 0, down: 0, car: null }, peds = Array.from({ length: 30 }, () => ({ alive: false }));
+  const t = new Town(w, c, [], peds, me, {}, { memory }); t.start(13); return { w, me, peds, t, run: (s, each) => { for (let i = 0; i < s * 30; i++) { t.step(1 / 30); for (const p of peds) if (p.alive) { stepPed(p, 1 / 30, w, [], [], peds); each?.(p); } } } };
+};
+test('residents walk home round trees, go in and come out again', () => {
+  const { w, peds, t, run } = district(), posts = []; for (const e of w.edges) for (let d = 9; d < e.len; d += 20) { const o = e.road.width / 2 + 1.1, x = e.a.x + ((e.b.x - e.a.x) * d - (e.b.z - e.a.z) * o) / e.len, z = e.a.z + ((e.b.z - e.a.z) * d + (e.b.x - e.a.x) * o) / e.len; if (!w.inside(x, z)) { w.post(x, z, 0.2); posts.push([x, z]); } }
+  t.start(23.9); let went = 0, hit = 0, n = 0; const leave = t.leave.bind(t); t.leave = (p) => { if (p.entered) went++; leave(p); };
+  run(260, (p) => { n++; if (!p.via) assert.ok(!w.inside(p.x, p.z)); if (p.stuck > 1) hit++; });
+  assert.ok(went > 0, `went ${went}`); assert.ok(hit / n < 0.02); assert.ok(peds.filter((p) => p.alive).length >= t.want() - 2); assert.ok(hours(13).share > hours(3).share);
+});
+test('the district learns what the player did and remembers it next time', () => {
+  const box = new Map(), memory = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) }, { peds, t, run } = district(memory), p = peds.find((q) => q.alive && !q.via), r = p.who;
+  t.event('ran', p, p.x, p.z, 1); assert.ok(r.mind.bond < -0.4 && t.guilty(r)); run(120);
+  const know = t.people.filter((q) => q.mind.mems.length).length; assert.ok(know > 5, `know ${know}`); t.save();
+  const next = district(memory).t; assert.equal(next.people[r.id].name, r.name); assert.ok(next.people[r.id].mind.bond < -0.2);
+});
+test('the way along the streets joins up', () => {
+  const { w } = district(), from = w.edges[0].a, goal = w.edges.filter((e) => e.road.drive).at(-1), way = w.route(from, goal); let n = from; assert.ok(way.length > 3); assert.equal(way.at(-1), goal);
+  for (const e of way) { assert.ok(n.out.includes(e)); n = e.a === n ? e.b : e.a; }
 });

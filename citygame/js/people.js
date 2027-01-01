@@ -134,6 +134,7 @@ export class People {
     spot(0, x - sn * fall * 0.75, z - cs * fall * 0.75, 0.95 * l.size, (0.8 + fall * 1.3) * l.size);
     ['footL', 'footR'].forEach((f, k) => { const q = J[f].elements, up = Math.max(0, 1 - Math.max(0, q[13] - y - 0.07 * l.size) * 4) * (1 - fall); spot(1 + k, q[12] + sn * 0.045, q[14] + cs * 0.045, 0.24 * up, 0.44 * up); });
   }
+  dress() {}
   play() { /* the spare people only walk */ }
   hide(i) { for (const p of this.parts) if (p.slot[i] >= 0) p.mesh.setMatrixAt(p.slot[i], this.zero); for (let k = 0; k < 3; k++) this.under.setMatrixAt(i * 3 + k, this.zero); }
   flush() { for (const p of this.parts) p.mesh.instanceMatrix.needsUpdate = true; this.under.instanceMatrix.needsUpdate = true; }

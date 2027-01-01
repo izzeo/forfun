@@ -1,7 +1,7 @@
 // The game itself: player, cars, passers-by, camera and the on-screen panel.
 import * as THREE from '../vendor/three.module.min.js';
 import { HALF, inRing } from './osm.js';
-import { World, stepCar, carSpeed, collideCars, placePed, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
+import { World, stepCar, carSpeed, collideCars, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
 import { settle, GROUPS } from './places.js';
 import { sunAt, TIMES } from './light.js';
 import { U } from './look.js';
@@ -11,6 +11,8 @@ import { newMotor, runMotor, squeal } from './motor.js';
 import { Fight, RISE } from './fight.js';
 import { crush, limp, smoulder, fresh } from './damage.js';
 import { Fx } from './fx.js';
+import { Town } from './town.js';
+import { Bubbles } from './talk.js';
 import { STATIONS } from './sound.js';
 import { buildCity, Cars, makeStage } from './scene.js';
 
@@ -85,7 +87,13 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const crowd = new Crowd(PEDS + 1, scene, guests || invite(city)); let people = crowd;
   setTimeout(() => { if (!crowd.ready) { people = state.people = new People(PEDS + 1, scene, city); const t = setInterval(() => { if (crowd.ready) { clearInterval(t); people.remove(); people = state.people = crowd; } }, 700); setTimeout(() => clearInterval(t), 90000); } }, 7000);
   const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false }));
-  peds.forEach((p) => placePed(p, world, me, 6, 150));
+  // the district: who lives here, remembers, talks (the hour comes from the button, or from the sun)
+  const bubbles = new Bubbles($('#hud'), camera);
+  const store = (() => { try { return window.localStorage; } catch { return null; } })();
+  const clock = () => { if (time) return [0, 8, 13, 18, 19.5, 23.5][time]; const d = new Date(); return (d.getUTCHours() + d.getUTCMinutes() / 60 + city.lon / 15 + 24) % 24; };
+  const town = new Town(world, city, places, peds, me, { say: (p, text, s) => { if (Math.hypot(p.x - me.x, p.z - me.z) < 20) bubbles.say(p, p.who.name, text, s); }, dress: (p, sex, seed) => people.dress(peds.indexOf(p) + 1, sex, seed), news: (t) => toast(t, 4) }, { memory: store });
+  town.looking = (x, z) => (x - camera.position.x) * Math.sin(camYaw) + (z - camera.position.z) * Math.cos(camYaw) > 0;
+  town.start(clock()); window.addEventListener('pagehide', () => town.save());
 
   // ---- panel
   const speedEl = $('#speed'), streetEl = $('#street'), placeEl = $('#place'), msg = $('#toast'), act = $('#act');
@@ -101,6 +109,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     }
     return best;
   };
+  const carNear = () => Math.min(...cars.map((c) => { const [x, z] = closest({ ax: c.x - Math.sin(c.yaw) * 1.3, az: c.z - Math.cos(c.yaw) * 1.3, bx: c.x + Math.sin(c.yaw) * 1.3, bz: c.z + Math.cos(c.yaw) * 1.3 }, me.x, me.z); return Math.hypot(me.x - x, me.z - z) - 0.95; }));
   const motor = newMotor();
   const setCar = (c) => {
     me.car = c;
@@ -111,6 +120,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   input.onAct = () => {
     if (me.down > 0) return;
     if (!me.car) {
+      const p = town.partner(); if (p && !(nearestCar() && carNear() < Math.hypot(p.x - me.x, p.z - me.z))) { me.yaw = Math.atan2(p.x - me.x, p.z - me.z); me.talk = 1.8; town.talk(p); return; }
       const c = nearestCar();
       if (c?.dmg?.hp <= 0) { toast('Эта машина разбита'); return; }
       if (c) { setCar(c); idleLook = 9; sound?.enter(); sound?.radioOn(c); }
@@ -167,11 +177,13 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const fx = new Fx(scene, (x, z, y) => world.floor(x, z, y), carView.kinds[0].parts.filter((p) => p.wheel).map((p) => [p.mesh.geometry, p.mesh.material])), who = (p) => (p === me ? 0 : peds.indexOf(p) + 1); let shake = 0;
   const colour = (c) => carView.paint[cars.indexOf(c)].getHex();
   const wound = (c, v, k, strength) => {      // k: the struck point from the middle of the car
-    const h = crush(c, v, k[0], k[1], strength); if (!h) return;
+    const h = crush(c, v, k[0], k[1], strength); if (!h) return; c.mine = true;      // nobody but the player drives or kicks here
     fx.crash(c, h, c.x + k[0], c.z + k[1], colour(c)); if (h.glass) sound?.glass(c);
     if (c === me.car) shake = Math.max(shake, h.hard * 0.5);
   };
   const fight = new Fight(me, peds, { play: (p, name, o) => people.play(who(p), name, o), sound: (n, at) => sound?.fight(n, at), tell: (t) => toast(t, 3),
+    blow: (p, b) => { const first = !p.foe; if (p.who) p.began ||= !first && p.hp > 99; town.event(b.fell ? 'felled' : 'hit', p, p.x, p.z, b.fell ? 1 : 0.7); if (Math.hypot(p.x - me.x, p.z - me.z) < 20) town.say(p, p.brave ? 'hitBack' : 'hitRun', 2); },
+    paid: (p, out) => { const m = p.who?.mind; if (!m) return; m.anger *= 0.7; if (out) { m.bond = Math.min(0, m.bond + 0.25); m.anger *= 0.3; town.say(p, 'even', 3); } },
     car: (c, b) => { const dx = me.x - c.x, dz = me.z - c.z, l = Math.hypot(dx, dz) || 1; sound?.hit(4); wound(c, 5.5, [(dx / l) * 1.2, (dz / l) * 1.2]); } });
   input.onHit = () => { if (!me.car) fight.swing(cars); };
   const leave = (c) => {      // thrown out of a burning car
@@ -182,7 +194,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     shake = Math.max(shake, 1.2 * Math.max(0, 1 - Math.hypot(c.x - me.x, c.z - me.z) / 40)); navigator.vibrate?.(200);
     for (const q of cars) if (q !== c) { const dx = q.x - c.x, dz = q.z - c.z, d = Math.hypot(dx, dz); if (d < 9) { wound(q, 24 * (1 - d / 10), [-dx / d * 1.5, -dz / d * 1.5]); q.vx += (dx / d) * (9 - d); q.vz += (dz / d) * (9 - d); } }
     for (const p of [me, ...peds]) { if (p === me ? me.car : !p.alive) continue; const dx = p.x - c.x, dz = p.z - c.z, d = Math.hypot(dx, dz); if (d < 8) { fight.fell(p, dx, dz, 9 - d, 3, 5 - d * 0.5); if (p === me) me.hp = Math.max(10, me.hp - 90 * (1 - d / 9)); } }
-    fight.alarm(c.x, c.z, 45, c);
+    if (c.mine) town.event('blast', null, c.x, c.z, 0.8); fight.alarm(c.x, c.z, 45, c);
   };
   const ruin = (dt) => {
     for (const c of cars) {
@@ -255,11 +267,12 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
 
   // people think at half the rate
   function stepPeople(dt) {
+    town.hour = clock(); town.step(dt); const folk = me.car ? peds : [...peds, Object.assign(me, { hx: me.vx, hz: me.vz })];
     const moving = cars.filter((c) => Math.hypot(c.vx, c.vz) > 2 && !(c.vy > 0));
     for (const p of peds) {
       const d = p.alive ? Math.hypot(p.x - me.x, p.z - me.z) : 1e9;
-      if (d > 190) { placePed(p, world, me, 60, 150); continue; }
-      stepPed(p, dt, world, moving, cars);
+      if (!p.alive) continue;
+      stepPed(p, dt, world, moving, cars, folk);
       if (!me.car && p.down <= 0) {      // nor through the player
         const dx = p.x - me.x, dz = p.z - me.z, l = Math.hypot(dx, dz);
         if (l < 0.6 && l > 1e-6 && Math.abs(p.y - me.y) < 2) { p.x = me.x + (dx / l) * 0.6; p.z = me.z + (dz / l) * 0.6; world.push(p, 0.35); }
@@ -268,7 +281,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
         const s = { ax: c.x - Math.sin(c.yaw) * 1.3, az: c.z - Math.cos(c.yaw) * 1.3, bx: c.x + Math.sin(c.yaw) * 1.3, bz: c.z + Math.cos(c.yaw) * 1.3 };
         const [x, z] = closest(s, p.x, p.z);
         if (Math.hypot(p.x - x, p.z - z) > 1.25 || Math.abs(p.y - c.y) > 2) continue;
-        const v = Math.hypot(c.vx, c.vz); fight.fell(p, c.vx, c.vz, v * 0.85, 1.5 + Math.random() * 2 + v * 0.06, Math.min(5.5, v * 0.28)); p.hp = 60; p.foe = null; p.fall = 0; if (v > 7) { p.brave = false; wound(c, 3.4 + v * 0.1, [Math.sin(c.yaw) * 2, Math.cos(c.yaw) * 2], 0.4); } fight.alarm(p.x, p.z, 18, c);
+        const v = Math.hypot(c.vx, c.vz); fight.fell(p, c.vx, c.vz, v * 0.85, 1.5 + Math.random() * 2 + v * 0.06, Math.min(5.5, v * 0.28)); p.hp = 60; p.foe = null; p.fall = 0; if (v > 7) { p.brave = false; wound(c, 3.4 + v * 0.1, [Math.sin(c.yaw) * 2, Math.cos(c.yaw) * 2], 0.4); } fight.alarm(p.x, p.z, 18, c); if (c === me.car) town.event('ran', p, p.x, p.z, Math.min(1, 0.35 + v / 20));
         c.vx *= 0.9; c.vz *= 0.9;
         if (c === me.car) navigator.vibrate?.(40);
         sound?.play('thud', 0.7, { x: p.x, z: p.z });
@@ -367,7 +380,8 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     if (tick % 4 < 2) drawMini(me.x, me.z, camYaw);
     if (me.car) speedEl.textContent = Math.round(Math.abs(carSpeed(me.car)) * 3.6);
     { const h = me.car ? me.car.dmg?.hp ?? 100 : me.hp, k = Math.round(h); if (k !== shownHp) { shownHp = k; hpEl.classList.toggle('on', k < 100); hpEl.classList.toggle('low', k < 35); hpEl.firstElementChild.style.width = k + '%'; } }
-    act.classList.toggle('off', !me.car && !nearestCar());
+    { const p = !me.car && town.partner(), c = !me.car && nearestCar(), t = me.car ? 'Выйти' : p && !(c && carNear() < Math.hypot(p.x - me.x, p.z - me.z)) ? (town.guilty(p.who) ? 'Извиниться' : 'Привет') : 'Сесть'; if (act.textContent !== t) { act.textContent = t; act.classList.toggle('long', t.length > 7); } act.classList.toggle('off', !me.car && !c && t === 'Сесть'); }
+    bubbles.update(dt, me);
   }
   setInterval(() => {
     if (sound) listen();
@@ -387,6 +401,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null); listen();
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, fx, wound, boom };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, fx, wound, boom, town };
   return state;
 }

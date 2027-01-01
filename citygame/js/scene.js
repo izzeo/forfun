@@ -381,6 +381,7 @@ function buildTrees(city, world, scene, crowns, kinds) {
     }
   }
   if (!list.length) return;
+  for (const [x, z, h] of list) world.post(x, z, h ? Math.min(0.5, 0.1 + h * 0.025) : 0.25);
   if (kinds?.length) return plant(list, kinds, world, scene, rnd);
   // models did not arrive: trees made by code. Near ones have a crown of several clumps, distant ones a single ball
   const trunk = new THREE.CylinderGeometry(0.13, 0.22, 2.9, 6).translate(0, 1.45, 0);
@@ -463,7 +464,7 @@ function buildLamps(city, world, scene) {
   const M = [[pole, metal], [arm, metal], [head, bulb], [new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2), pool]].map(([g, m]) => { const q = new THREE.InstancedMesh(g, m, n); q.frustumCulled = false; scene.add(q); return q; });
   spots.forEach(([x, z, yaw, up], i) => {
     const y = up ?? at.at(x, z);
-    o.position.set(x, y, z); o.rotation.set(0, yaw, 0); o.updateMatrix();
+    o.position.set(x, y, z); o.rotation.set(0, yaw, 0); o.updateMatrix(); world.post(x, z, 0.1, up);
     for (let k = 0; k < 3; k++) M[k].setMatrixAt(i, o.matrix);
     v.set(at.at(x - 5, z) - at.at(x + 5, z), 10, at.at(x, z - 5) - at.at(x, z + 5)).normalize();
     if (up !== null) v.set(0, 1, 0);

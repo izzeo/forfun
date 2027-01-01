@@ -54,7 +54,7 @@ async function read(name) {
     g.setAttribute('ji', new THREE.BufferAttribute(ji, 4)); g.setAttribute('wi', new THREE.BufferAttribute(part('wi', Uint8Array), 4, true)); g.setIndex(new THREE.BufferAttribute(part(k, Uint16Array), 1));
     return g;
   };
-  return { clips, hip: clips.run.hip, feet, map, near: shape('near'), far: shape('far') };
+  return { name, clips, hip: clips.run.hip, feet, map, near: shape('near'), far: shape('far') };
 }
 
 const POSE = `attribute vec4 ji, wi; attribute float row; uniform highp sampler2D tPose;
@@ -98,9 +98,12 @@ export class Crowd {
   }
   share() {
     const k = this.kinds.slice(1);
-    if (k.length) this.who.forEach((w, i) => { if (i) w.kind = k[(i * 7) % k.length]; });
+    if (k.length) this.who.forEach((w, i) => { if (i) w.kind = w.as ? this.body(w.as) : k[(i * 7) % k.length]; });
     this.ready = this.kinds.length > 1 && !!this.who[0].kind; this.under.visible = this.ready;
   }
+  // the same person always gets the same body; seed: any number
+  body({ sex, seed }) { const k = this.kinds.slice(1), l = k.filter((q) => q.name[0] === sex), s = l.length ? l : k; return s[seed % s.length]; }
+  dress(i, sex, seed) { const w = this.who[i]; Object.assign(w, { as: { sex, seed }, v: 0, size: 0.95 + ((seed >> 4) % 100) / 1000, tint: 0.82 + ((seed >> 7) % 100) / 450 }); w.acts.length = 0; if (this.ready && this.kinds.length > 1) w.kind = this.body(w.as); }
   begin(camera, dt) { this.eye.copy(camera.position); camera.getWorldDirection(this.dir); this.dt = dt; for (const k of this.kinds) k.near.n = k.far.n = 0; }
   set(i, x, y, z, yaw, phase, amp, fall = 0) {
     const w = this.who[i], k = w.kind, dt = this.dt; if (!k) return;
