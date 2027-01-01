@@ -4,6 +4,7 @@ import { HALF } from './osm.js';
 import { World, stepCar, carSpeed, collideCars, placePed, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
 import { settle, GROUPS } from './places.js';
 import { sunAt, TIMES } from './light.js';
+import { U } from './look.js';
 import { People } from './people.js';
 import { buildCity, Cars, makeStage } from './scene.js';
 
@@ -12,7 +13,7 @@ const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
 
 export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null } = {}) {
   const world = new World(city, relief), H = (x, z) => world.relief.at(x, z);
-  const { renderer, scene, camera, light, watch, hour, quality } = makeStage($('#view'));
+  const { renderer, scene, camera, light, watch, hour, quality, shoot } = makeStage($('#view'));
   const places = settle(city, world);
   buildCity(city, world, scene, { far, photo, sat });
   // the real hour of the place, or the one chosen with the button
@@ -21,6 +22,9 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   showTime(); setInterval(() => time || showTime(), 60000);
   const setTime = (i) => { time = i % TIMES.length; $('#time').textContent = TIMES[time][0]; showTime(); };
   $('#time').onclick = () => setTime(time + 1);
+  const setWet = (on) => { U.uWet.value = on ? 1 : 0; $('#wet').textContent = on ? 'Мокро' : 'Сухо'; };
+  $('#wet').onclick = () => setWet(!U.uWet.value);
+  setWet(true);
 
   // the player appears at the real point, or beside the house that stands there
   const me = { ...world.freeSpot(0, 0), yaw: 0, vx: 0, vz: 0, phase: 0, amp: 0, car: null };
@@ -235,9 +239,9 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     if (me.car) people.hide(0); else people.set(0, me.x, H(me.x, me.z), me.z, me.yaw, me.phase, me.amp);
     peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, H(p.x, p.z), p.z, p.yaw, p.phase, p.amp || 0, p.fall || 0) : people.hide(i + 1)));
     people.flush();
-    cars.forEach((c, i) => carView.set(i, c, world.relief)); carView.flush();
+    carView.begin(camera); cars.forEach((c, i) => carView.set(i, c, world.relief)); carView.flush();
     light(me.x, H(me.x, me.z), me.z, me.car, dt);
-    renderer.render(scene, camera);
+    shoot(me.x, H(me.x, me.z), me.z, me.car ? Math.abs(carSpeed(me.car)) : 0);
   }
   function frame(now) {
     requestAnimationFrame(frame);
@@ -271,6 +275,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null);
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, quality };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, quality };
   return state;
 }

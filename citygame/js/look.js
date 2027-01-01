@@ -4,9 +4,25 @@ import * as THREE from '../vendor/three.module.min.js';
 
 export const U = {
   uTime: { value: 0 }, uGlow: { value: 0 }, uStars: { value: 0 },
+  uWet: { value: 1 }, uTopL: { value: new THREE.Color() }, uHorL: { value: new THREE.Color() },       // the same colours as brightness before the film curve
   uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },       // sky colours as seen on screen
   uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() },
 };
+
+// Undoes the film curve (ACES) of post.js: the sky is chosen as it must look on screen.
+export const UNFILM = `vec3 unfilm(vec3 c) {
+  c = clamp(c, 0.0, 0.94); c = mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(0.04045)));
+  c = clamp(inverse(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602)) * c, 0.0, 0.97);
+  vec3 a = 1.0 - 0.983729 * c, b = 0.0245786 - 0.432951 * c, k = -(0.000090537 + 0.238081 * c);
+  return max(vec3(0.0), inverse(mat3(0.59719, 0.076, 0.0284, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777)) * ((-b + sqrt(b * b - 4.0 * a * k)) / (2.0 * a))) * 0.6;
+}`;
+export function unfilm(rgb) {
+  const M = (...v) => new THREE.Matrix3().set(...v).invert(), lin = rgb.map((v) => { v = Math.min(0.94, v); return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const v = new THREE.Vector3(...lin).applyMatrix3(M(1.60475, -0.53108, -0.07367, -0.10208, 1.10813, -0.00605, -0.00327, -0.07276, 1.07602));
+  const back = (y) => { y = Math.max(0, Math.min(0.97, y)); const a = 1 - 0.983729 * y, b = 0.0245786 - 0.432951 * y, k = -(0.000090537 + 0.238081 * y); return (-b + Math.sqrt(b * b - 4 * a * k)) / (2 * a); };
+  v.set(back(v.x), back(v.y), back(v.z)).applyMatrix3(M(0.59719, 0.35458, 0.04823, 0.076, 0.90834, 0.01566, 0.0284, 0.13383, 0.83777)).multiplyScalar(0.6);
+  return [v.x, v.y, v.z].map((q) => Math.max(0, q));
+}
 
 let seed = 7;
 export const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -46,13 +62,25 @@ const grey = (size, f) => canvas(size, size, (g) => {
   g.putImageData(d, 0, 0);
 });
 
+// height picture -> red and green: slope, blue: height
+function relief(src, k = 2.2) {
+  const S = src.width, d = src.getContext('2d').getImageData(0, 0, S, S).data, h = (x, y) => d[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
+  return canvas(S, S, (g) => {
+    const o = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4; o.data[i] = 128 + (h(x - 1, y) - h(x + 1, y)) * 64 * k; o.data[i + 1] = 128 + (h(x, y + 1) - h(x, y - 1)) * 64 * k; o.data[i + 2] = d[i]; o.data[i + 3] = 255;
+    }
+    g.putImageData(o, 0, 0);
+  });
+}
+
 // Surfaces: grey pictures where 128 means "leave the colour alone".
 let maps = null;
 export function surfaces() {
   if (maps) return maps;
   const S = 256, big = noise(S, 4, 5), fine = noise(S, 32, 3);
   const cloudy = texture(grey(S, (x, y, i) => big[i] * 255), false);
-  const speck = (k, soft) => texture(grey(S, (x, y, i) => 128 + (rnd() - 0.5) * k + (fine[i] - 0.5) * soft), false);
+  const speck = (k, soft) => texture(relief(grey(S, (x, y, i) => 128 + (rnd() - 0.5) * k + (fine[i] - 0.5) * soft)), false);
   const asphalt = canvas(S, S, (g) => {
     g.drawImage(grey(S, (x, y, i) => 128 + (rnd() - 0.5) * 62 + (fine[i] - 0.5) * 40), 0, 0);
     g.strokeStyle = 'rgba(40,40,40,.5)'; g.lineWidth = 1;
@@ -75,39 +103,54 @@ export function surfaces() {
       for (const [dx, dy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) { g.beginPath(); g.ellipse(x + dx, y + dy, 7.5, 3.4, a, 0, 7); g.fill(); }
     }
   });
-  maps = { cloudy, leaves: texture(leaves, false), asphalt: texture(asphalt, false), tiles: texture(tiles, false), grass: texture(grass, false), soil: speck(46, 90), plaster: speck(22, 34) };
+  maps = { cloudy, leaves: texture(leaves, false), asphalt: texture(relief(asphalt, 3), false), tiles: texture(relief(tiles, 3), false), grass: texture(relief(grass), false), soil: speck(46, 90), plaster: speck(22, 34) };
   return maps;
 }
 
-const VERT = `vec4 wp4 = vec4(transformed, 1.0); vec3 wn3 = objectNormal;
+const VERT = `vec4 wp4 = vec4(transformed, 1.0); vec3 wn3 = normal;
 #ifdef USE_INSTANCING
   wp4 = instanceMatrix * wp4; wn3 = mat3(instanceMatrix) * wn3;
 #endif
   vWP = (modelMatrix * wp4).xyz; vWN = wn3;`;
 const SKYFN = `
-  vec3 lin(vec3 c) { c = mix(vec3(dot(c, vec3(0.33))), c, 0.75); return c * c * (0.35 + 0.65 * c); }
-  vec3 skyAt(vec3 d) { float h = max(d.y, 0.0); return lin(mix(uHor, uTop, 1.0 - exp(-h * 4.0))) + uSunCol * pow(max(dot(d, uSunDir), 0.0), 220.0) * 0.7; }`;
+  vec3 skyAt(vec3 d) { float h = max(d.y, 0.0); float s = max(dot(d, uSunDir), 0.0); return mix(uHorL, uTopL, 1.0 - exp(-h * 4.0)) + uSunCol * (0.5 * pow(s, 12.0) + 4.0 * pow(s, 400.0)); }`;
 
 // Adds a surface or a reflection to an ordinary material.
 //   detail: name of the surface, size: metres per picture
 //   gloss: 'paint' | 'water' | 'glass' (glass reads the mask texture `info`)
-export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, info = null } = {}) {
+export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, info = null, mark = false, bump = 0, cabin = false } = {}) {
   const map = detail && { value: surfaces()[detail] }, cloudy = { value: surfaces().cloudy };
-  m.customProgramCacheKey = () => `look-${!!detail}-${gloss}`;
-  const mine = { uSize: { value: size }, uStrength: { value: strength }, uCloudy: cloudy };
+  m.customProgramCacheKey = () => `look-${!!detail}-${gloss}-${mark}-${bump}-${cabin}`;
+  const mine = { uSize: { value: size }, uStrength: { value: strength }, uBump: { value: bump }, uCloudy: cloudy };
   if (map) mine.uDetail = map;
   if (info) mine.uInfo = { value: info };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, mine);
-    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;${gloss === 'glass' ? ' varying vec2 vInfo;' : ''}`)
-      .replace('#include <project_vertex>', `#include <project_vertex>\n${VERT}${gloss === 'glass' ? ' vInfo = uv;' : ''}`);
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vWP; varying vec3 vWN;${cabin ? ' varying vec4 vCab; varying vec3 vSide;' : ''}${gloss === 'glass' ? ' varying vec2 vInfo;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\n${VERT}${gloss === 'glass' ? ' vInfo = uv;' : ''}${cabin ? ' vCab = vec4(position, uv.x); vSide = normal;' : ''}`);
     let f = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vWP; varying vec3 vWN; uniform float uTime, uGlow, uSize, uStrength; uniform vec3 uTop, uHor, uSunDir, uSunCol; uniform sampler2D uCloudy;
-      ${detail ? 'uniform sampler2D uDetail;' : ''} ${gloss === 'glass' ? 'uniform sampler2D uInfo; varying vec2 vInfo;' : ''} ${gloss && gloss !== 'leaf' ? SKYFN : ''}`);
+      varying vec3 vWP; varying vec3 vWN; uniform float uTime, uGlow, uSize, uStrength; uniform vec3 uTopL, uHorL, uSunDir, uSunCol; uniform sampler2D uCloudy; uniform float uWet, uBump; vec3 dTex; float pud;
+      ${detail ? 'uniform sampler2D uDetail;' : ''} ${gloss === 'glass' ? 'uniform sampler2D uInfo; varying vec2 vInfo;' : ''} ${gloss && gloss !== 'leaf' ? SKYFN : ''} ${cabin ? 'varying vec4 vCab; varying vec3 vSide; float win;' : ''}`);
+    if (cabin) f = f.replace('#include <color_fragment>', `#include <color_fragment>
+      ${cabin}
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.004, 0.007, 0.01), win);`);
     if (detail && gloss !== 'leaf') f = f.replace('#include <color_fragment>', `#include <color_fragment>
       { vec2 at = abs(normalize(vWN).y) < 0.5 ? vec2(vWP.x + vWP.z, vWP.y) : vWP.xz;      // walls are painted along the wall
-        float d = texture2D(uDetail, at / uSize).g, far = texture2D(uCloudy, vWP.xz / 61.0).g, mid = texture2D(uCloudy, vWP.zx / 9.7).g;
-        diffuseColor.rgb *= 1.0 + uStrength * ((d - 0.5) * 1.5 + (far - 0.5) * 0.75 + (mid - 0.5) * 0.45); }`);
+        dTex = texture2D(uDetail, at / uSize).rgb; float d = dTex.b, far = texture2D(uCloudy, vWP.xz / 61.0).g, mid = texture2D(uCloudy, vWP.zx / 9.7).g;
+        diffuseColor.rgb *= 1.0 + uStrength * ((d - 0.5) * 1.5 + (far - 0.5) * 0.75 + (mid - 0.5) * 0.45);
+        ${gloss === 'wet' ? 'pud = smoothstep(0.575, 0.625, texture2D(uCloudy, vWP.xz / 27.0).g * 0.68 + texture2D(uCloudy, vWP.zx / 7.3).g * 0.32 + (0.5 - d) * 0.12) * uWet; diffuseColor.rgb *= 1.0 - uWet * (0.34 + 0.3 * pud);' : ''} }`);
+    // grains and cracks catch the light
+    if (detail && bump && gloss !== 'leaf') f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      if (abs(normalize(vWN).y) > 0.5) normal = normalize(normal + mat3(viewMatrix) * vec3(dTex.r - 0.5, 0.0, dTex.g - 0.5) * 2.0 * uBump * (1.0 - ${gloss === 'wet' ? 'pud' : '0.0'}));`);
+    if (gloss === 'wet') f = f.replace('#include <opaque_fragment>', `
+      float mir = 0.0;
+      if (uWet > 0.0) { vec3 v = normalize(vWP - cameraPosition), up = normalize(vWN), n = normalize(up + vec3(dTex.r - 0.5, 0.0, dTex.g - 0.5) * 0.35 * (1.0 - pud)), r = reflect(v, n); r.y = abs(r.y);
+        float fr = 0.03 + 0.97 * pow(1.0 - max(dot(-v, up), 0.0), 5.0), lit = clamp(reflectedLight.directDiffuse.g / max(diffuseColor.g * 0.5, 0.01), 0.0, 1.0);
+        mir = uWet * min(0.85, mix(0.5, 1.0, pud) * fr * 1.1 + 0.07 * pud);
+        outgoingLight = mix(outgoingLight, mix(uHorL, mix(vec3(dot(uTopL, vec3(0.33))), uTopL, 0.6), 1.0 - exp(-r.y * 3.0)), mir);
+        outgoingLight += uSunCol * lit * (pow(max(dot(r, uSunDir), 0.0), mix(28.0, 900.0, pud)) * mix(0.5, 9.0, pud)) * (0.15 + fr); }
+      #include <opaque_fragment>`).replace('#include <dithering_fragment>', 'gl_FragColor.a = 1.0 - mir;');
+    if (mark) f = f.replace('#include <dithering_fragment>', 'gl_FragColor.a = 2.0;');
     if (gloss === 'leaf') f = f.replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 n = normalize(vWN), v = normalize(cameraPosition - vWP);
         vec3 w = abs(n); vec2 at = w.y > w.x && w.y > w.z ? vWP.xz : w.x > w.z ? vWP.zy : vWP.xy;
@@ -124,8 +167,8 @@ export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, 
       #include <opaque_fragment>`);
     if (gloss === 'paint') f = f.replace('#include <opaque_fragment>', `
       { vec3 v = normalize(vWP - cameraPosition), n = normalize(vWN), r = reflect(v, n);
-        float k = uStrength * (0.05 + 0.6 * pow(1.0 - max(dot(-v, n), 0.0), 4.0));
-        outgoingLight = mix(outgoingLight, r.y > 0.0 ? skyAt(r) : lin(uHor) * 0.25, k); }
+        float k = ${cabin ? '(1.0 + 0.8 * win) *' : ''} uStrength * (0.05 + 0.6 * pow(1.0 - max(dot(-v, n), 0.0), 4.0));
+        outgoingLight = mix(outgoingLight, mix(uHorL * 0.22, skyAt(r), smoothstep(-0.06, 0.06, r.y)), k); }
       #include <opaque_fragment>`);
     if (gloss === 'water') f = f.replace('#include <opaque_fragment>', `
       { vec2 q = vWP.xz; float a = texture2D(uCloudy, q / 17.0 + uTime * vec2(0.012, 0.007)).g, b = texture2D(uCloudy, q.yx / 11.0 - uTime * vec2(0.009, 0.013)).g;
@@ -142,12 +185,11 @@ export function makeSky(scene) {
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false, uniforms: { ...U, uCloudy: { value: surfaces().cloudy } },
     vertexShader: 'varying vec3 d; void main() { d = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
-    fragmentShader: `varying vec3 d; uniform vec3 uTop, uHor, uSunDir, uSunCol; uniform float uTime, uStars, uGlow; uniform sampler2D uCloudy;
+    fragmentShader: `${UNFILM} varying vec3 d; uniform vec3 uTop, uHor, uSunDir, uSunCol; uniform float uTime, uStars, uGlow; uniform sampler2D uCloudy;
       void main() {
         vec3 r = normalize(d); float h = max(r.y, 0.0), s = max(dot(r, uSunDir), 0.0);
         vec3 c = mix(uHor, uTop, 1.0 - exp(-h * 4.0));
         c += uSunCol * (0.30 * pow(s, 9.0) * (1.0 - h) + 0.35 * pow(s, 90.0)) * (1.0 - uStars * 0.6);
-        c = mix(c, min(uSunCol * 1.3 + 0.15, vec3(1.0)), smoothstep(0.99955, 0.9998, s));
         if (h > 0.015) {
           vec2 q = r.xz / (h + 0.12);
           float a = texture2D(uCloudy, q * 0.21 + uTime * 0.0006).g, b = texture2D(uCloudy, q * 0.77 - uTime * 0.0009).g;
@@ -157,7 +199,7 @@ export function makeSky(scene) {
           vec2 g = floor(r.xz / (h + 0.3) * 240.0); float n = fract(sin(dot(g, vec2(12.9898, 78.233))) * 43758.5453);
           c += step(0.9972, n) * uStars * (1.0 - k) * smoothstep(0.03, 0.25, h) * (0.4 + 0.6 * fract(n * 91.0));
         }
-        gl_FragColor = vec4(c, 1.0);
+        gl_FragColor = vec4(unfilm(c) + uSunCol * (smoothstep(0.99955, 0.9998, s) * 22.0 + pow(s, 900.0) * 2.5) * (1.0 - uStars * 0.85), 1.0);
       }`,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), m);
@@ -169,10 +211,10 @@ export function makeSky(scene) {
 export function hazy(m) {
   m.customProgramCacheKey = () => 'look-haze';
   m.onBeforeCompile = (s) => {
-    s.uniforms.uHor = U.uHor;
+    s.uniforms.uHorL = U.uHorL;
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float haze; varying float vHaze;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvHaze = haze;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vHaze; uniform vec3 uHor;')
-      .replace('#include <dithering_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uHor, vHaze);');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vHaze; uniform vec3 uHorL;')
+      .replace('#include <dithering_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorL, vHaze);');
   };
   return m;
 }

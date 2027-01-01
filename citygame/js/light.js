@@ -12,15 +12,15 @@ export function sunAt(lat, lon, date = new Date()) {
   return { alt: alt / RAD, az: (az / RAD + 360) % 360 };
 }
 
-export const TIMES = [['Сейчас', null], ['Утро', { alt: 9, az: 110 }], ['День', { alt: 48, az: 200 }], ['Закат', { alt: 3.5, az: 245 }], ['Ночь', { alt: -20, az: 300 }]];
+export const TIMES = [['Сейчас', null], ['Утро', { alt: 9, az: 110 }], ['День', { alt: 48, az: 200 }], ['Вечер', { alt: 14, az: 238 }], ['Закат', { alt: 3.5, az: 245 }], ['Ночь', { alt: -20, az: 300 }]];
 
 // sun height -> colours (0..1, as seen on screen) and strength of the light
 const KEYS = [
-  { alt: -14, top: [0.035, 0.06, 0.15], hor: [0.13, 0.19, 0.32], sun: [0.7, 0.78, 1], power: 0.75, sky: [0.5, 0.56, 0.76], ground: [0.36, 0.35, 0.38], fill: 1.9, glow: 1, stars: 1 },
-  { alt: -5, top: [0.09, 0.15, 0.32], hor: [0.52, 0.4, 0.44], sun: [0.75, 0.75, 1], power: 0.5, sky: [0.55, 0.58, 0.8], ground: [0.4, 0.36, 0.34], fill: 1.4, glow: 1, stars: 0.35 },
-  { alt: 2, top: [0.24, 0.42, 0.68], hor: [0.98, 0.72, 0.5], sun: [1, 0.6, 0.32], power: 2.4, sky: [0.75, 0.78, 0.95], ground: [0.6, 0.5, 0.42], fill: 1.5, glow: 0.65, stars: 0 },
-  { alt: 12, top: [0.27, 0.53, 0.82], hor: [0.9, 0.86, 0.76], sun: [1, 0.83, 0.6], power: 3.3, sky: [0.8, 0.89, 1], ground: [0.68, 0.61, 0.5], fill: 1.5, glow: 0.08, stars: 0 },
-  { alt: 35, top: [0.2, 0.49, 0.84], hor: [0.77, 0.88, 0.95], sun: [1, 0.94, 0.82], power: 3.3, sky: [0.82, 0.92, 1], ground: [0.68, 0.63, 0.53], fill: 1.55, glow: 0, stars: 0 },
+  { alt: -14, mist: 0.0015, top: [0.035, 0.06, 0.15], hor: [0.13, 0.19, 0.32], sun: [0.7, 0.78, 1], power: 0.75, sky: [0.5, 0.56, 0.76], ground: [0.36, 0.35, 0.38], fill: 1.9, glow: 1, stars: 1 },
+  { alt: -5, mist: 0.002, top: [0.09, 0.15, 0.32], hor: [0.52, 0.4, 0.44], sun: [0.75, 0.75, 1], power: 0.5, sky: [0.55, 0.58, 0.8], ground: [0.4, 0.36, 0.34], fill: 1.4, glow: 1, stars: 0.35 },
+  { alt: 2, mist: 0.0032, top: [0.24, 0.42, 0.68], hor: [0.98, 0.72, 0.5], sun: [1, 0.6, 0.32], power: 2.4, sky: [0.75, 0.78, 0.95], ground: [0.6, 0.5, 0.42], fill: 1.5, glow: 0.65, stars: 0 },
+  { alt: 12, mist: 0.0022, top: [0.27, 0.53, 0.82], hor: [0.9, 0.86, 0.76], sun: [1, 0.83, 0.6], power: 3.3, sky: [0.8, 0.89, 1], ground: [0.68, 0.61, 0.5], fill: 1.5, glow: 0.08, stars: 0 },
+  { alt: 35, mist: 0.0006, top: [0.2, 0.49, 0.84], hor: [0.77, 0.88, 0.95], sun: [1, 0.94, 0.82], power: 3.3, sky: [0.82, 0.92, 1], ground: [0.68, 0.63, 0.53], fill: 1.55, glow: 0, stars: 0 },
 ];
 export function moodAt(alt) {
   let i = 0;
