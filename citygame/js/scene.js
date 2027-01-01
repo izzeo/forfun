@@ -353,6 +353,30 @@ function buildGround(city, world, scene, photo) {
   scene.add(fence);
 }
 
+// walls, fences and hedges: pieces from fences.js
+export function buildFences(list, scene) {
+  if (!list.length) return;
+  const bag = {}, box = (k, p, w, lo, hi) => {      // a stretch of wall between two heights over the ground
+    const g = (bag[k] ??= { p: [], n: [] }), l = Math.hypot(p.bx - p.ax, p.bz - p.az) || 1, nx = (-(p.bz - p.az) / l) * w, nz = ((p.bx - p.ax) / l) * w, A = (s, h) => [p.ax + nx * s, p.ya + h, p.az + nz * s], D = (s, h) => [p.bx + nx * s, p.yb + h, p.bz + nz * s];
+    const quad = (a, b, c, d, n) => { for (const q of [a, b, c, a, c, d]) { g.p.push(...q); g.n.push(...n); } };
+    for (const s of [1, -1]) quad(...(s > 0 ? [A(s, lo), D(s, lo), D(s, hi), A(s, hi)] : [D(s, lo), A(s, lo), A(s, hi), D(s, hi)]), [(nx / w) * s, 0, (nz / w) * s]);
+    quad(A(1, hi), D(1, hi), D(-1, hi), A(-1, hi), [0, 1, 0]);
+    const e = [(p.bx - p.ax) / l, 0, (p.bz - p.az) / l]; quad(D(1, lo), D(-1, lo), D(-1, hi), D(1, hi), e); quad(A(-1, lo), A(1, lo), A(1, hi), A(-1, hi), e.map((v) => -v));
+  };
+  let bars = 0;
+  for (const p of list) {
+    const l = Math.hypot(p.bx - p.ax, p.bz - p.az);
+    if (p.kind === 'hedge') box('hedge', p, 0.35, -0.3, p.tall); else if (p.kind === 'guard_rail') { box('steel', p, 0.05, 0.42, p.tall); } else if (p.kind !== 'fence') { box('wall', p, 0.12, -0.5, p.tall - 0.08); box('cap', p, 0.17, p.tall - 0.08, p.tall); }
+    else {
+      box('steel', p, 0.02, 0.18, 0.24); box('steel', p, 0.02, p.tall - 0.16, p.tall - 0.1);
+      const n = bars < 9000 ? Math.max(1, Math.round(l / 0.2)) : 2; bars += n;
+      for (let i = 0; i < n; i++) { const at = (i + 0.5) / n, x = p.ax + (p.bx - p.ax) * at, z = p.az + (p.bz - p.az) * at, y = p.ya + (p.yb - p.ya) * at, d = 0.011 / l; box('steel', { ax: x - (p.bx - p.ax) * d, az: z - (p.bz - p.az) * d, bx: x + (p.bx - p.ax) * d, bz: z + (p.bz - p.az) * d, ya: y, yb: y }, 0.011, 0.02, p.tall); }
+    }
+  }
+  const mats = { hedge: dress(new THREE.MeshLambertMaterial({ color: 0x47602f }), { detail: 'grass', size: 1.6, strength: 1.3 }), wall: dress(new THREE.MeshLambertMaterial({ color: 0xc9bda8 }), { detail: 'plaster', size: 3 }), cap: dress(new THREE.MeshLambertMaterial({ color: 0x9c958a }), { detail: 'concrete', size: 2 }), steel: new THREE.MeshLambertMaterial({ color: 0x2f4a3f, side: THREE.DoubleSide }) };
+  for (const k in bag) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(bag[k].p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(bag[k].n, 3)); const m = new THREE.Mesh(g, mats[k]); m.castShadow = m.receiveShadow = true; scene.add(m); }
+}
+
 function buildTrees(city, world, scene, crowns, kinds) {
   let seed = 11;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;

@@ -402,7 +402,7 @@ test('a crash crushes the struck side, the car fails, burns and blows up once', 
 });
 test('the file of movements is whole', () => {
   const b = readFileSync(new URL('../models/people/moves.bin', import.meta.url)), n = b.readUInt32LE(0), h = JSON.parse(b.subarray(4, 4 + n).toString()), all = Object.values(h.clips).reduce((s, c) => s + c.frames, 0);
-  assert.equal(b.length, 4 + n + all * 22 * 8 + all * 6); assert.equal(h.parent.length, 22); assert.equal(Object.keys(h.joints).length, 31);
+  assert.equal(b.length, 4 + n + all * 22 * 8 + all * 6); assert.equal(h.parent.length, 22); assert.equal(Object.keys(h.joints).length, 28);
   for (const [k, c] of Object.entries(h.clips)) assert.ok(c.seconds > 0.2 && c.frames > 2, k);
 });
 
@@ -434,4 +434,44 @@ test('the district learns what the player did and remembers it next time', () =>
 test('the way along the streets joins up', () => {
   const { w } = district(), from = w.edges[0].a, goal = w.edges.filter((e) => e.road.drive).at(-1), way = w.route(from, goal); let n = from; assert.ok(way.length > 3); assert.equal(way.at(-1), goal);
   for (const e of way) { assert.ok(n.out.includes(e)); n = e.a === n ? e.b : e.a; }
+});
+
+// ---- jumping and climbing
+import { Parkour, probe, along, carTop } from '../js/parkour.js';
+import { raise } from '../js/fences.js';
+const wallAt = (h, rail = true, c = null) => { const w = new World(c || { buildings: [], roads: [], areas: [], trees: [] }); w.walls.add({ ax: -3, az: 1, bx: 3, bz: 1, rail, fence: rail, lo: -1e9, h, r: 0.1 }); return w; };
+const man = (o) => ({ x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, down: 0, ...o });
+const mover = (w, me, cars = []) => { const log = [], p = new Parkour(me, w, cars, { play: (c) => c && log.push(c), sound: () => {}, tell: () => log.push('high'), hurt: (v, hard) => log.push(hard ? 'hard' : 'hurt') }); p.log = log;
+  p.run = (s) => { for (let i = 0; i < s * 60; i++) { if (!p.step(1 / 60)) { me.x += me.vx / 60; me.z += me.vz / 60; w.push(me, 0.36); } if (!p.plan) { const was = me.vy || 0; w.settle(me, 1 / 60, p.feet()); p.landed(was); } } return me; }; return p; };
+
+test('a low fence is vaulted, a higher wall is climbed, a tall one is out of reach', () => {
+  for (const [h, kind, clip] of [[1, 'vault', 'vault'], [2, 'climb', 'climb'], [3, 'climb', 'climb']]) {
+    const me = man(), p = mover(wallAt(h), me); assert.equal(probe(p.world, [], me).kind, kind); assert.equal(p.jump(), kind); p.run(4);
+    assert.ok(me.z > 1.3 && Math.abs(me.y) < 1e-6 && !p.busy, `${h}: z ${me.z} y ${me.y}`); assert.equal(p.log[0], clip);
+  }
+  const me = man(), p = mover(wallAt(4), me); assert.equal(p.jump(), 'jump'); p.run(2); assert.ok(me.z < 1 && p.log[0] === 'high');
+  assert.equal(probe(wallAt(1), [], man({ yaw: Math.PI })), null);
+  for (const h of [1, 2, 3]) { const q = probe(wallAt(h), [], man()), a = along(q, 0), b = along(q, 1); assert.ok(Math.hypot(a.x, a.y, a.z) < 1e-6 && Math.abs(b.z - q.to.z) < 1e-6); }
+});
+
+test('a jump on the spot rises about a metre and a running one carries over the ground', () => {
+  const me = man({ vz: 5 }), p = mover(empty, me); let top = 0; p.jump(); for (let i = 0; i < 60; i++) { p.run(1 / 60); top = Math.max(top, me.y); }
+  assert.ok(top > 0.8 && top < 1.2, `${top}`); assert.equal(me.y, 0); assert.ok(me.z > 3);
+});
+
+test('a fall: a low one is free, a higher one hurts, a very high one knocks down', () => {
+  for (const [h, want] of [[2, null], [5, 'hurt'], [9, 'hard']]) { const me = man({ y: h, vy: -0.1 }), p = mover(empty, me); p.run(3); assert.equal(p.log.find((l) => l === 'hurt' || l === 'hard') ?? null, want, `${h}`); assert.ok(me.y === 0 && !p.busy); }
+});
+
+test('one can stand on a car and on a low flat roof and get down again', () => {
+  const c = { ...car(), x: 1.5, y: 0 }, me = man({ yaw: Math.PI / 2 }), p = mover(empty, me, [c]); assert.equal(p.jump(), 'hop'); p.run(2);
+  assert.ok(Math.abs(me.y - carTop(c, me.x, me.z)) < 0.05, `${me.y}`);
+  const b = { ring: [[-5, 1], [5, 1], [5, 11], [-5, 11]], holes: [], height: 3 }, w = new World({ buildings: [b], roads: [], areas: [], trees: [] }); w.roofs = () => null;
+  const he = man(), q = mover(w, he); assert.equal(q.jump(), 'climb'); q.run(3); assert.ok(Math.abs(he.y - 3) < 0.01 && he.z > 1, `${he.y}`);
+  he.yaw = Math.PI; he.vz = -3; q.run(3); assert.ok(he.y === 0 && he.z < 0.7, `${he.y} ${he.z}`);
+});
+
+test('fences from the map stop at streets and gates', () => {
+  const road = { pts: [[0, -50], [0, 50]], width: 6, drive: true, type: 'residential' }, c = { buildings: [], roads: [road], areas: [], trees: [], fences: [{ pts: [[-30, 0], [30, 0]], kind: 'fence', height: 1.6 }], gates: [[20, 0]] }, w = new World(c), l = raise(c, w);
+  assert.ok(l.length > 8); for (const p of l) { const x = (p.ax + p.bx) / 2; assert.ok(Math.abs(x) > 3 && Math.abs(x - 20) > 2, `${x}`); }
 });

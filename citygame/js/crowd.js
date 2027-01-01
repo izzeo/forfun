@@ -140,11 +140,11 @@ export class Crowd {
     FOOT.forEach((b, j) => { const o = row + b * 12, p = k.feet[j]; this.v.set(...p); const g = (q) => out[o + q * 4] * p[0] + out[o + q * 4 + 1] * p[1] + out[o + q * 4 + 2] * p[2] + out[o + q * 4 + 3], lx = g(0), ly = g(1), lz = g(2), up = Math.max(0, 1 - Math.max(0, ly - p[1]) * 4) * (1 - fall); spot(1 + j, x + (lx * cs + lz * sn) * w.size, z + (lz * cs - lx * sn) * w.size, 0.22 * up, 0.42 * up); });
   }
   // starts a movement by name; null lets the person walk on. hold: stay in the last pose
-  play(i, name, { rate = 1, from = 0, hold = false, again = false, grow = 0.12 } = {}) {
+  play(i, name, { time = 0, rate = 1, from = 0, hold = false, again = false, grow = 0.12 } = {}) {
     const w = this.who[i], top = w.acts.at(-1); if (!name) { if (top) top.off = true; return; }
     if (top && top.name === name && !top.off && !again) return;
     const c = w.kind?.clips[name]; if (!c) return;
-    w.acts.push({ name, c, t: from, rate, hold, loop: c.loop, a: 0, grow, off: false }); if (w.acts.length > 3) w.acts.shift();
+    w.acts.push({ name, c, t: from, rate: time ? c.seconds / time : rate, hold, loop: c.loop, a: 0, grow, off: false }); if (w.acts.length > 3) w.acts.shift();
   }
   hide(i) { this.who[i].v = 0; this.who[i].acts.length = 0; for (let j = 0; j < 3; j++) this.under.setMatrixAt(i * 3 + j, this.zero); }
   flush() {

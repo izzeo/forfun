@@ -8,13 +8,16 @@ import { U } from './look.js';
 import { People } from './people.js';
 import { Crowd, invite } from './crowd.js';
 import { newMotor, runMotor, squeal } from './motor.js';
+import { Parkour, onCar } from './parkour.js';
+import { raise } from './fences.js';
 import { Fight, RISE } from './fight.js';
 import { crush, limp, smoulder, fresh } from './damage.js';
 import { Fx } from './fx.js';
 import { Town } from './town.js';
 import { Bubbles } from './talk.js';
 import { STATIONS } from './sound.js';
-import { buildCity, Cars, makeStage } from './scene.js';
+import { buildCity, buildFences, Cars, makeStage } from './scene.js';
+import { pitched, facadeType } from './facade.js';
 
 const $ = (s) => document.querySelector(s);
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -24,7 +27,9 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const world = new World(city, relief), H = (x, z) => world.floor(x, z, me.y + 0.5, true);      // what the eye sees under it
   const { renderer, scene, camera, light, watch, hour, quality, shoot } = makeStage($('#view'));
   const places = settle(city, world);
-  buildCity(city, world, scene, { far, photo, sat, trees });
+  const slopes = new Map(); world.roofs = (b) => { if (!slopes.has(b)) slopes.set(b, facadeType(b) === 'home' ? pitched(b) : null); return slopes.get(b); };
+  const fences = raise(city, world);
+  buildCity(city, world, scene, { far, photo, sat, trees }); buildFences(fences, scene);
   // the real hour of the place, or the one chosen with the button
   let time = 0;
   const showTime = () => hour(TIMES[time][1] || sunAt(city.lat, city.lon));
@@ -118,7 +123,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     Object.assign(motor, newMotor());
   };
   input.onAct = () => {
-    if (me.down > 0) return;
+    if (me.down > 0 || parkour.busy) return;
     if (!me.car) {
       const p = town.partner(); if (p && !(nearestCar() && carNear() < Math.hypot(p.x - me.x, p.z - me.z))) { me.yaw = Math.atan2(p.x - me.x, p.z - me.z); me.talk = 1.8; town.talk(p); return; }
       const c = nearestCar();
@@ -140,7 +145,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     toast('Здесь не выйти, отъезжайте от стены');
   };
 
-  let shownPlace = null, shownHp = 100; const hpEl = $('#hp');
+  let shownPlace = null, shownHp = 100; const hpEl = $('#hp'), jumpEl = $('#jump');
   // ---- map in the corner, drawn once
   const mini = $('#mini'), mg = mini.getContext('2d'), plan = document.createElement('canvas'), K = 1.5;
   plan.width = plan.height = HALF * 2 * K;
@@ -185,7 +190,10 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     blow: (p, b) => { const first = !p.foe; if (p.who) p.began ||= !first && p.hp > 99; town.event(b.fell ? 'felled' : 'hit', p, p.x, p.z, b.fell ? 1 : 0.7); if (Math.hypot(p.x - me.x, p.z - me.z) < 20) town.say(p, p.brave ? 'hitBack' : 'hitRun', 2); },
     paid: (p, out) => { const m = p.who?.mind; if (!m) return; m.anger *= 0.7; if (out) { m.bond = Math.min(0, m.bond + 0.25); m.anger *= 0.3; town.say(p, 'even', 3); } },
     car: (c, b) => { const dx = me.x - c.x, dz = me.z - c.z, l = Math.hypot(dx, dz) || 1; sound?.hit(4); wound(c, 5.5, [(dx / l) * 1.2, (dz / l) * 1.2]); } });
-  input.onHit = () => { if (!me.car) fight.swing(cars); };
+  const parkour = new Parkour(me, world, cars, { play: (n, o) => people.play(0, n, o), sound: (n) => (n === 'land' ? sound?.step(false, 1.6) : sound?.play(n, n === 'thud' ? 0.8 : 0.3, { x: me.x, z: me.z })), tell: (t) => toast(t, 2),
+    hurt: (v, hard) => { me.hp = Math.max(8, me.hp - v); shake = Math.max(shake, 0.3); navigator.vibrate?.(hard ? 120 : 40); if (hard) { fight.fell(me, Math.sin(me.yaw), Math.cos(me.yaw), 1, me.hp < 15 ? 3 : 1.5); me.yaw += Math.PI; } } });
+  input.onJump = () => parkour.jump();
+  input.onHit = () => { if (!me.car && !parkour.busy) fight.swing(cars); };
   const leave = (c) => {      // thrown out of a burning car
     setCar(null); sound?.leave(); Object.assign(me, { x: c.x + Math.cos(c.yaw) * 2.2, z: c.z - Math.sin(c.yaw) * 2.2, y: c.y }); world.push(me, 0.36);
   };
@@ -210,6 +218,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const greens = city.areas.filter((a) => a.ring && !['water', 'parking', 'paved'].includes(a.kind)), wets = city.areas.filter((a) => a.kind === 'water');
   const onGrass = (x, z, y) => { if (world.deck(x, z, y) !== null || !greens.some((a) => inRing(x, z, a.ring))) return false; const s = world.street(x, z, 12); return !s || Math.hypot(s.x - x, s.z - z) > s.road.width / 2; };
   function step(dt) {
+    me.act = parkour.busy;
     if (me.car) {
       const ctl = input.car(), [power, pull] = limp(me.car), moving = Math.min(1, Math.abs(carSpeed(me.car)) / 5);
       const imp = stepCar(me.car, { ...ctl, gas: ctl.gas > 0 || Math.abs(carSpeed(me.car)) < 1 ? ctl.gas * power : ctl.gas, steer: Math.max(-1, Math.min(1, ctl.steer + pull * moving)) }, dt, world);
@@ -227,13 +236,12 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
         tx = dx * v; tz = dz * v;
         me.yaw = turnTo(me.yaw, Math.atan2(dx, dz), Math.min(1, dt * 12));
       }
-      const k = Math.min(1, dt * (me.down > 0 ? (me.vy ? 0.4 : 2.5) : held ? 6 : 10));
+      const k = Math.min(1, dt * (parkour.air ? 1.3 : me.down > 0 ? (me.vy ? 0.4 : 2.5) : held ? 6 : 10));
       me.vx += (tx - me.vx) * k; me.vz += (tz - me.vz) * k;
-      me.x += me.vx * dt; me.z += me.vz * dt;
-      world.push(me, 0.36);
-      if (me.vy > 0) me.y += me.vy * dt;
+      if (!parkour.step(dt)) { me.x += me.vx * dt; me.z += me.vz * dt; world.push(me, 0.36); }
+      if (me.vy > 0 && !parkour.air) me.y += me.vy * dt;
       for (const c of cars) {     // cannot walk through cars
-        if (Math.abs(c.y - me.y) > 2) continue;
+        if (Math.abs(c.y - me.y) > 2 || parkour.plan || onCar([c], me.x, me.z, me.y) !== null || me.y > c.y + 1.1) continue;
         const s = { ax: c.x - Math.sin(c.yaw) * 1.25, az: c.z - Math.cos(c.yaw) * 1.25, bx: c.x + Math.sin(c.yaw) * 1.25, bz: c.z + Math.cos(c.yaw) * 1.25 };
         const [x, z] = closest(s, me.x, me.z), dx = me.x - x, dz = me.z - z, d = Math.hypot(dx, dz);
         if (d < 1.25 && d > 1e-6) { me.x = x + (dx / d) * 1.25; me.z = z + (dz / d) * 1.25; }
@@ -253,7 +261,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     for (const c of cars) if (c === me.car || c.vx || c.vz || c.vy) world.settle(c, dt);
     const o = me.car || me;
     if (!me.car) {
-      world.settle(me, dt);
+      if (!parkour.plan) { const was = me.vy || 0; world.settle(me, dt, parkour.feet()); parkour.landed(was); }
       const f = Math.floor(me.phase / Math.PI);
       if (f !== foot) { foot = f; if (me.amp > 0.15 && !me.vy) { const sp = Math.hypot(me.vx, me.vz); sound?.step(onGrass(me.x, me.z, me.y), sp > 5 ? 1.5 : 1); } }
     }
@@ -382,6 +390,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     { const h = me.car ? me.car.dmg?.hp ?? 100 : me.hp, k = Math.round(h); if (k !== shownHp) { shownHp = k; hpEl.classList.toggle('on', k < 100); hpEl.classList.toggle('low', k < 35); hpEl.firstElementChild.style.width = k + '%'; } }
     { const p = !me.car && town.partner(), c = !me.car && nearestCar(), t = me.car ? 'Выйти' : p && !(c && carNear() < Math.hypot(p.x - me.x, p.z - me.z)) ? (town.guilty(p.who) ? 'Извиниться' : 'Привет') : 'Сесть'; if (act.textContent !== t) { act.textContent = t; act.classList.toggle('long', t.length > 7); } act.classList.toggle('off', !me.car && !c && t === 'Сесть'); }
     bubbles.update(dt, me);
+    if (!me.car) { const p = parkour.look(), t = p && p.kind !== 'high' ? (p.kind === 'vault' ? 'Через' : 'Влезть') : 'Прыжок'; if (jumpEl.textContent !== t) jumpEl.textContent = t; }
   }
   setInterval(() => {
     if (sound) listen();
@@ -401,6 +410,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null); listen();
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, fx, wound, boom, town };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, fx, wound, boom, town, parkour, fences };
   return state;
 }

@@ -68,6 +68,7 @@ small{font-size:13px;color:#52616b}
 .pad{position:absolute;width:76px;height:76px;padding:0;border-radius:50%;font-size:15px;background:#fffdf8d0;touch-action:none}
 .pad.on{background:#fff;transform:scale(.94)}
 #act{right:calc(22px + var(--r));bottom:calc(206px + var(--b));background:var(--hot);color:#2a0f02;transition:opacity .2s}
+#jump{right:calc(122px + var(--r));bottom:calc(190px + var(--b));width:64px;height:64px;font-size:13px;padding:0 2px}
 #act.long{font-size:14px;padding:0 4px}
 #act.off{opacity:0;pointer-events:none!important}
 #run,#gas{right:calc(22px + var(--r));bottom:calc(112px + var(--b))}
@@ -77,6 +78,6 @@ small{font-size:13px;color:#52616b}
 .ride,.driving .foot{display:none}.driving .ride{display:block}
 #credit{position:absolute;left:calc(12px + var(--l));bottom:calc(6px + var(--b));font-size:12px;color:var(--ink);background:#fffdf8b0;padding:2px 7px;border-radius:7px;text-decoration:none}
 #hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:max-content;max-width:90vw;padding:8px 16px;border-radius:12px;background:#fffdf8d8;font-size:14px}
-@media(hover:hover) and (pointer:fine){#stick,#run,#gas,#brake,#hand,#hit{display:none!important}#act{bottom:80px;width:auto;height:54px;border-radius:14px;padding:0 22px}}
+@media(hover:hover) and (pointer:fine){#stick,#run,#gas,#brake,#hand,#hit,#jump{display:none!important}#act{bottom:80px;width:auto;height:54px;border-radius:14px;padding:0 22px}}
 @media(hover:none),(pointer:coarse){#hint{display:none}}
-@media(max-height:480px){#mini{width:92px;height:92px}#place{top:calc(106px + var(--t))}#street{left:calc(116px + var(--l))}#act{right:calc(118px + var(--r));bottom:calc(22px + var(--b))}#run{bottom:calc(22px + var(--b))}#hit{right:calc(22px + var(--r));bottom:calc(112px + var(--b))}#gas{bottom:calc(112px + var(--b))}#brake{right:calc(22px + var(--r));bottom:calc(22px + var(--b))}#toast,.driving #toast{top:calc(66px + var(--t))}.driving #place{top:calc(106px + var(--t))}#speedo{top:auto;bottom:calc(14px + var(--b));right:46%}}
+@media(max-height:480px){#mini{width:92px;height:92px}#place{top:calc(106px + var(--t))}#street{left:calc(116px + var(--l))}#act{right:calc(118px + var(--r));bottom:calc(22px + var(--b))}#run{bottom:calc(22px + var(--b))}#hit{right:calc(22px + var(--r));bottom:calc(112px + var(--b))}#jump{right:calc(118px + var(--r));bottom:calc(118px + var(--b))}#gas{bottom:calc(112px + var(--b))}#brake{right:calc(22px + var(--r));bottom:calc(22px + var(--b))}#toast,.driving #toast{top:calc(66px + var(--t))}.driving #place{top:calc(106px + var(--t))}#speedo{top:auto;bottom:calc(14px + var(--b));right:46%}}

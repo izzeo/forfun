@@ -1,6 +1,7 @@
 // Real map data: downloads OpenStreetMap objects around a point and turns them
 // into plain game data in metres. x grows to the east, z grows to the south.
 
+import { BARRIER } from './fences.js';
 import { placeOf, PLACE_QUERY } from './places.js';
 
 export const HALF = 500;          // the playable square is 1 x 1 km
@@ -28,7 +29,7 @@ export function buildQuery(lat, lon, half = HALF + MARGIN) {
     'way[building];relation[building][type=multipolygon];way[highway];' +
     'relation[natural=water];way[natural~"^(water|wood|sand|beach)$"];way[waterway~"^(river|canal|stream|riverbank)$"];' +
     'way[leisure~"^(park|garden|pitch|playground)$"];way[landuse~"^(grass|forest|meadow|cemetery|recreation_ground)$"];' +
-    'way[amenity=parking];node[natural=tree];' + PLACE_QUERY + ');out geom;';
+    `way[amenity=parking];node[natural=tree];way[barrier~"^(${Object.keys(BARRIER).join('|')})$"];node[barrier~"^(gate|lift_gate|swing_gate|entrance|kissing_gate)$"];` + PLACE_QUERY + ');out geom;';
 }
 
 async function ask(url, body, signal) {
@@ -68,7 +69,7 @@ export async function fetchArea(lat, lon, onTry = () => {}) {
   const key = `/osm-cache/${lat.toFixed(4)},${lon.toFixed(4)}`;
   let store = null;
   try {
-    store = await caches.open('citygame-osm-v3');
+    store = await caches.open('citygame-osm-v4');
     const hit = await store.match(key);
     if (hit) return await hit.json();
   } catch { /* private mode or plain http: play without the cache */ }
@@ -212,7 +213,7 @@ function areaKind(t) {
 
 export function parse(json, lat0, lon0) {
   const P = projector(lat0, lon0), M = HALF + MARGIN;
-  const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [], places: [] };
+  const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [], places: [], fences: [], gates: [] };
   const line = (g) => (g || []).filter(Boolean).map(P);
   const near = (r) => r.some((p) => Math.abs(p[0]) < M && Math.abs(p[1]) < M);
   const partOf = new Set();
@@ -255,6 +256,7 @@ export function parse(json, lat0, lon0) {
     if (e.type === 'node') {
       const [x, z] = P(e);
       if (t.natural === 'tree' && Math.abs(x) < M && Math.abs(z) < M) city.trees.push([x, z]);
+      if (/gate|entrance/.test(t.barrier || '')) city.gates.push([x, z]);
       continue;
     }
     if (e.type !== 'way') continue;
@@ -278,6 +280,7 @@ export function parse(json, lat0, lon0) {
       }
       continue;
     }
+    if (Object.hasOwn(BARRIER, t.barrier || '')) { const h = Math.min(6, Math.max(0.5, num(t.height) || BARRIER[t.barrier])); for (const part of clipLine(pts, HALF)) city.fences.push({ pts: part, kind: t.barrier, height: h }); if (!areaKind(t)) continue; }
     const kind = areaKind(t);
     if (kind && same(pts[0], pts[pts.length - 1])) {
       const r = cleanRing(pts, true), c = r && clipRing(r, kind === 'water' ? WIDE : M);

@@ -86,6 +86,6 @@ export class Fight {
     }
     // fists stay up while somebody is after the player
     const ready = !this.busy && !me.car && (foes > 0 || this.calm < 2.5) && Math.hypot(me.vx, me.vz) < 0.6;
-    if (!this.busy) { me.talk = Math.hypot(me.vx, me.vz) < 0.4 ? Math.max(0, (me.talk || 0) - dt) : 0; on.play(me, ready ? 'guard' : me.talk > 0 ? 'talk' : null); }
+    if (!this.busy && !me.act) { me.talk = Math.hypot(me.vx, me.vz) < 0.4 ? Math.max(0, (me.talk || 0) - dt) : 0; on.play(me, ready ? 'guard' : me.talk > 0 ? 'talk' : null); }
   }
 }

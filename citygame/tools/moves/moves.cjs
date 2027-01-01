@@ -3,6 +3,7 @@ const fs=require('fs');const OUT='/home/user/forfun/citygame/models/people/';
 const P=Math.PI,LIST={ run_m:['ms','m_run_neutral',{n:20,loop:1,face:1}],run_f:['ms','f_run_neutral',{n:20,loop:1,face:1}],fast_m:['ms','m_run_fast_01',{n:18,loop:1,face:1}],fast_f:['ms','f_run_fast_01',{n:18,loop:1,face:1}],
  guard:['ual','Punch_Jab',{n:16,from:0,to:.0001,loop:1,bob:.012}],jab:['ual','Punch_Jab',{n:18}],cross:['ual','Punch_Cross',{n:20}],kick:['cmu','74_03',{n:28,from:1.1,to:2.35,yaw:P,still:1}],hit:['ual','Hit_Chest',{n:9}],
  fall:['ual','Death01',{n:30,from:0,to:1.5,still:1}],rise:['cmu','77_18',{n:48,from:.6,to:4.5,yaws:[-P/2,-P],still:1}],
+ air:['ual','Jump_Loop',{n:12,loop:1,still:1}],land:['ual','Jump_Land',{n:16,from:.05,to:1,still:1}],roll:['ual','Roll',{n:26,from:.3,to:1.4,still:1}],
  talk_m:['ms','m_gestic_talk_neutral_01',{n:64,from:3,to:9.4,loop:1,melt:.15}],talk_f:['ms','f_gestic_talk_neutral_01',{n:64,from:3,to:9.4,loop:1,melt:.15}],angry:['ms','m_idle_angry_01',{n:56,from:7,to:12.6,loop:1,melt:.15}] };
 require('./mv.cjs')(async(p,png)=>{
   const head={clips:{},joints:{}},q=[],h=[],L=[];

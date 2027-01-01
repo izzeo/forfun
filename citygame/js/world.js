@@ -104,11 +104,21 @@ export class World {
   // what is under the feet: a bridge, the ground or the bottom of a river; surface: the water itself instead
   floor(x, z, y = this.relief.at(x, z), surface = false) {
     const d = this.decks.length ? this.deck(x, z, y) : null, wet = this.sea.wet(x, z), g = wet ? this.sea.level.at(x, z) - (surface ? 0 : BED) : this.relief.at(x, z);
+    const r = y > g + 1.8 && this.roofs ? this.roof(x, z, y) : null; if (r !== null) return r;
     return d === null ? g : wet ? d : Math.max(d, g);
   }
+  // the roof under (x, z) for someone as high as y; null when there is none or it is overhead
+  roof(x, z, y) {
+    for (let i = 0; i < this.boxes.length; i++) {
+      const q = this.boxes[i], b = this.city.buildings[i]; if (x < q[0] || x > q[2] || z < q[1] || z > q[3] || b.top > y + 1 || !inRing(x, z, b.ring) || b.holes.some((h) => inRing(x, z, h))) continue;
+      let h = b.top; for (const [p, r, s] of this.roofs?.(b) || []) { const d = (r[2] - s[2]) * (p[0] - s[0]) + (s[0] - r[0]) * (p[2] - s[2]); if (Math.abs(d) < 1e-6) continue; const u = ((r[2] - s[2]) * (x - s[0]) + (s[0] - r[0]) * (z - s[2])) / d, v = ((s[2] - p[2]) * (x - s[0]) + (p[0] - s[0]) * (z - s[2])) / d; if (u > -0.01 && v > -0.01 && u + v < 1.01) h = Math.max(h, u * p[1] + v * r[1] + (1 - u - v) * s[1]); }
+      return h;
+    }
+    return null;
+  }
   // one step of standing, falling or sinking; o.soaked counts seconds in the water
-  settle(o, dt) {
-    const f = this.floor(o.x, o.z, o.y);
+  settle(o, dt, base = -Infinity) {
+    const f = Math.max(base, this.floor(o.x, o.z, o.y));
     o.y ??= f;
     const level = this.sea.wet(o.x, o.z) ? this.sea.level.at(o.x, o.z) : -Infinity, in0 = o.y < level - 0.1;
     if (o.y > f + 0.5 || (o.vy && o.y > f)) { o.vy = in0 ? -1.1 : (o.vy || 0) - 18 * dt; o.y += o.vy * dt; }
@@ -121,7 +131,8 @@ export class World {
   // keep a circle out of walls and inside the district; returns the push direction or null
   push(o, r) {
     let nx = 0, nz = 0, hit = false;
-    this.walls.each(o.x, o.z, r, (s) => {
+    this.walls.each(o.x, o.z, r + 0.5, (s) => {
+      if (!s.rail && o.y !== undefined && s.h !== undefined && o.y > s.h - 0.15) return;      // on the roof
       if (s.rail) { const y = o.y ?? this.relief.at(o.x, o.z); if (y > s.h - 0.15 || y + 1.6 < s.lo) return; }      // above or below it
       const [cx, cz] = closest(s, o.x, o.z);
       const dx = o.x - cx, dz = o.z - cz, d = Math.hypot(dx, dz), R = r + (s.r || 0);
