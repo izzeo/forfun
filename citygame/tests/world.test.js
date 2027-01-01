@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parse, joinWays, area, clipSeg, buildQuery, buildingHeight, askAny, HALF } from '../js/osm.js';
 import { World, stepCar, carSpeed, placePed, stepPed, collideCars } from '../js/world.js';
 import { demoArea } from '../js/demo.js';
+import { placeOf, settle, slot } from '../js/places.js';
 import { gait, LEG } from '../js/gait.js';
 import { sunAt, moodAt, Quality } from '../js/light.js';
 import { utm, mgrs, gbaFile, mergeHouses, plantTrees, openCog } from '../js/sat.js';
@@ -243,4 +244,26 @@ test('a walking person keeps a foot on the ground', () => {
     assert.ok(m > -1e-9 && m < (amp > 0.5 ? 0.06 : 1e-9), `amp ${amp} phase ${p}: ${m}`);
     assert.ok(g.L.knee > 0 && g.R.knee > 0 && g.elbowL < 0 && g.elbowR < 0, 'joints bend the right way');
   }
+});
+
+// ------------------------------------------------------------------ places
+test('places are read from map tags', () => {
+  assert.deepEqual(placeOf({ amenity: 'cafe', name: 'Қаҳвахона', 'name:ru': 'Кофейня' }), { group: 'food', label: 'Кафе', local: 'Қаҳвахона', name: 'Кофейня', faith: undefined });
+  assert.equal(placeOf({ building: 'yes', amenity: 'hospital' }).label, 'Больница');
+  assert.equal(placeOf({ amenity: 'place_of_worship', religion: 'muslim' }).faith, 'muslim');
+  for (const t of [{ amenity: 'bench' }, { amenity: 'constructor' }, { shop: 'vacant', name: 'x' }, { building: 'apartments', name: 'Дом 5' }, { building: 'yes' }, { tourism: 'artwork' }]) assert.equal(placeOf(t), null, JSON.stringify(t));
+});
+
+test('every sign gets its own stretch of a street wall', () => {
+  const ring = [[0, 0], [0, 12], [20, 12], [20, 0]];          // the south wall (z = 12) faces the street
+  const pl = (name, x, z, o = {}) => ({ group: 'shop', label: 'Магазин', local: name, name, x, z, house: null, ring: null, ...o });
+  const c = { buildings: [{ id: 5, ring, holes: [], height: 9, kind: 'yes' }], roads: [{ pts: [[-90, 24], [90, 24]], width: 8, drive: true, kind: 'residential' }], areas: [], trees: [],
+    places: [pl('A', 10, 10), pl('B', 10.5, 10), pl('B', 11, 10), pl('C', 9, 11), pl('far', 200, 200), pl('School', 10, 6, { group: 'school', house: 5 })] };
+  const l = settle(c, new World(c));
+  assert.equal(l.length, 5, 'a repeated name is dropped');
+  const on = l.filter((p) => p.sign);
+  assert.equal(on.length, 4); assert.equal(c.buildings[0].use, 'school');
+  for (const p of on) for (const q of on) if (p !== q && p.sign.i === q.sign.i) assert.ok(Math.abs(p.sign.at - q.sign.at) >= (p.sign.w + q.sign.w) / 2, 'signs overlap');
+  assert.ok(on.filter((p) => p.z > 12).length >= 3, 'the street side is filled first');
+  assert.equal(slot([[1, 9]], 5, 4, 10), null);
 });

@@ -13,8 +13,12 @@ export const TYPES = {
   shed: { bay: 8, colours: [0xb9bdbd, 0xc9c2b2, 0xa9b2b5, 0xbfae98] },
 };
 
+// what a house is used for -> the kind of building it looks like
+const USE = { health: 'hospital', school: 'school', hotel: 'hotel', culture: 'museum', worship: 'mosque', state: 'government', office: 'office', bank: 'bank', food: 'retail', shop: 'retail', pharmacy: 'retail', beauty: 'retail', auto: 'retail', sport: 'public' };
+export const TINT = { health: 0xeef3f1, school: 0xf2dfa8, state: 0xe8e2d2, worship: 0xf3ede0, culture: 0xead2b4 };
+
 export function facadeType(b) {
-  const k = b.kind || 'yes', h = b.height, s = Math.abs(area(b.ring));
+  const h = b.height, s = Math.abs(area(b.ring)), k = (!(b.use === 'hotel' && s < 260) && USE[b.use]) || b.kind || 'yes';
   if (/^(garage|garages|shed|industrial|warehouse|hangar|service|carport|greenhouse|barn|kiosk|hut)$/.test(k) || h < 2.95) return 'shed';
   if (/^(house|detached|bungalow|farm|cabin|semidetached_house|terrace)$/.test(k)) return 'home';
   if (/^(school|university|college|hospital|government|public|civic|theatre|museum|train_station|commercial|office|retail|supermarket|hotel|mosque|church|cathedral|kindergarten|bank)$/.test(k)) return h > 32 ? 'tower' : 'civic';
@@ -89,9 +93,6 @@ class Painter {
     for (let k = 0; k < 7; k++) this.rect(['#c8553d', '#e0b04a', '#4f7f6b', '#d9d4c5'][(rnd() * 4) | 0], x + 24 + k * 17, 176 + rnd() * 18, 11, 48);
     this.shadow(x + 4, 14, B - 8, 44, 12, 8); this.rect(c, x + 4, 14, B - 8, 44);
     this.m.fillStyle = 'rgb(0,95,120)'; this.m.fillRect(x + 4, 14, B - 8, 44);
-    // the sign: strokes instead of words, so no real shop is named
-    this.g.fillStyle = '#fffaf0'; this.m.fillStyle = 'rgb(0,235,120)';
-    let q = x + 44 + rnd() * 20; while (q < x + B - 60) { const w = 8 + rnd() * 14; this.g.fillRect(q, 26, w, 20); this.m.fillRect(q, 26, w, 20); q += w + 6; }
   }
 }
 

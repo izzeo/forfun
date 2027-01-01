@@ -1,6 +1,8 @@
 // Real map data: downloads OpenStreetMap objects around a point and turns them
 // into plain game data in metres. x grows to the east, z grows to the south.
 
+import { placeOf, PLACE_QUERY } from './places.js';
+
 export const HALF = 500;          // the playable square is 1 x 1 km
 export const MARGIN = 60;                // a little scenery behind the border
 export const M_LAT = 110540, M_LON = 111320;
@@ -25,7 +27,7 @@ export function buildQuery(lat, lon, half = HALF + MARGIN) {
     'way[building];relation[building][type=multipolygon];way[highway];' +
     'way[natural~"^(water|wood|sand|beach)$"];way[waterway~"^(river|canal|stream|riverbank)$"];' +
     'way[leisure~"^(park|garden|pitch|playground)$"];way[landuse~"^(grass|forest|meadow|cemetery|recreation_ground)$"];' +
-    'way[amenity=parking];node[natural=tree];);out geom;';
+    'way[amenity=parking];node[natural=tree];' + PLACE_QUERY + ');out geom;';
 }
 
 async function ask(url, body, signal) {
@@ -65,7 +67,7 @@ export async function fetchArea(lat, lon, onTry = () => {}) {
   const key = `/osm-cache/${lat.toFixed(4)},${lon.toFixed(4)}`;
   let store = null;
   try {
-    store = await caches.open('citygame-osm-v1');
+    store = await caches.open('citygame-osm-v2');
     const hit = await store.match(key);
     if (hit) return await hit.json();
   } catch { /* private mode or plain http: play without the cache */ }
@@ -205,7 +207,7 @@ function areaKind(t) {
 
 export function parse(json, lat0, lon0) {
   const P = projector(lat0, lon0), M = HALF + MARGIN;
-  const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [] };
+  const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [], places: [] };
   const line = (g) => (g || []).filter(Boolean).map(P);
   const near = (r) => r.some((p) => Math.abs(p[0]) < M && Math.abs(p[1]) < M);
   const partOf = new Set();
@@ -220,6 +222,14 @@ export function parse(json, lat0, lon0) {
     });
   };
 
+  // places: cafes, schools, shops... a point, a house or a fenced yard
+  for (const e of json.elements) {
+    const q = e.tags && placeOf(e.tags);
+    if (!q) continue;
+    const ring = e.type === 'way' ? line(e.geometry) : null, k = e.bounds;
+    const c = e.type === 'node' ? P(e) : ring?.length ? [0, 1].map((i) => ring.reduce((s, p) => s + p[i], 0) / ring.length) : k && P({ lat: (k.minlat + k.maxlat) / 2, lon: (k.minlon + k.maxlon) / 2 });
+    if (c) city.places.push({ ...q, x: c[0], z: c[1], house: e.tags.building ? e.id : null, ring: !e.tags.building && ring?.length > 3 ? ring : null });
+  }
   for (const e of json.elements) {
     const t = e.tags || {};
     if (e.type !== 'relation' || !t.building) continue;

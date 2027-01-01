@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { HALF } from './osm.js';
 import { World, stepCar, carSpeed, collideCars, placePed, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
+import { settle, GROUPS } from './places.js';
 import { sunAt, TIMES } from './light.js';
 import { People } from './people.js';
 import { buildCity, Cars, makeStage } from './scene.js';
@@ -12,6 +13,7 @@ const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
 export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null } = {}) {
   const world = new World(city, relief), H = (x, z) => world.relief.at(x, z);
   const { renderer, scene, camera, light, watch, hour, quality } = makeStage($('#view'));
+  const places = settle(city, world);
   buildCity(city, world, scene, { far, photo, sat });
   // the real hour of the place, or the one chosen with the button
   let time = 0;
@@ -70,7 +72,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   peds.forEach((p) => placePed(p, world, me, 6, 150));
 
   // ---- panel
-  const speedEl = $('#speed'), streetEl = $('#street'), msg = $('#toast'), act = $('#act');
+  const speedEl = $('#speed'), streetEl = $('#street'), placeEl = $('#place'), msg = $('#toast'), act = $('#act');
   let toastT = 0;
   const toast = (t, s = 2.5) => { msg.textContent = t; msg.classList.add('on'); toastT = s; };
   const nearestCar = () => {
@@ -107,6 +109,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     toast('Здесь не выйти, отъезжайте от стены');
   };
 
+  let shownPlace = null;
   // ---- map in the corner, drawn once
   const mini = $('#mini'), mg = mini.getContext('2d'), plan = document.createElement('canvas'), K = 1.5;
   plan.width = plan.height = HALF * 2 * K;
@@ -122,6 +125,8 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     g.fillStyle = '#b8a996';
     for (const b of city.buildings) { path(b.ring, true); g.fill(); }
     for (const r of city.roads) { path(r.pts); g.strokeStyle = r.drive ? '#5a5d63' : '#ab9f8c'; g.lineWidth = r.drive ? Math.max(4, r.width) : 1.5; g.stroke(); }
+    g.lineWidth = 1.2; g.strokeStyle = '#fff';
+    for (const p of places) { g.beginPath(); g.arc(p.x, p.z, 3, 0, 7); g.fillStyle = GROUPS[p.group].color; g.fill(); g.stroke(); }
   }
   const drawMini = (x, z, yaw) => {
     const s = mini.width, k = (s / 2) / 110;
@@ -253,11 +258,19 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     const s = world.street(me.x, me.z, 40, (r) => r.name);
     streetEl.textContent = s ? s.road.name : '';
     streetEl.classList.toggle('on', !!s);
+    // the place one stands at
+    let by = null, d = me.car ? 20 : 13;
+    for (const p of places) { const q = Math.hypot(p.x - me.x, p.z - me.z); if (q < d) { d = q; by = p; } }
+    if (by !== shownPlace) {
+      shownPlace = by;
+      if (by) { placeEl.style.setProperty('--c', GROUPS[by.group].color); placeEl.firstElementChild.textContent = by.label; placeEl.lastElementChild.textContent = by.name === by.label ? '' : by.name; }
+      placeEl.classList.toggle('on', !!by);
+    }
   }, 500);
   for (let i = 0; i < 3; i++) moveCamera(1);
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null);
-  const state = { me, cars, peds, people, world, city, renderer, camera, toast, setTime, quality };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, quality };
   return state;
 }

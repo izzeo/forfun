@@ -2,7 +2,9 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { HALF, MARGIN, inRing } from './osm.js';
 import { GRID, REACH } from './relief.js';
-import { TYPES, facadeType, facadeMaterials, pitched } from './facade.js';
+import { TYPES, facadeType, facadeMaterials, pitched, TINT } from './facade.js';
+import { GROUPS } from './places.js';
+import { buildSigns, ASPECT } from './signs.js';
 import { SHOT, roofColour } from './sat.js';
 import { U, dress, makeSky, hazy, canvas, texture } from './look.js';
 import { sunAt, moodAt, Quality } from './light.js';
@@ -71,7 +73,7 @@ class Flat {
 }
 
 function buildHouses(city, world, scene, photo, shot) {
-  const relief = world.relief, dark = { p: [], c: [] };
+  const relief = world.relief, dark = { p: [], c: [] }, spots = [];
   const chunks = new Map(), SIZE = 280, span = (HALF + MARGIN) * 2, v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
   const bag = () => ({ p: [], n: [], c: [], u: [] });
   // the usual tint of the whole picture is dust and haze, not paint
@@ -83,26 +85,27 @@ function buildHouses(city, world, scene, photo, shot) {
     if (!chunks.has(k)) chunks.set(k, {});
     const chunk = chunks.get(k), wall = (chunk[type] ??= bag()), roof = (chunk.roof ??= bag()), plain = (chunk.plain ??= bag());
     const seed = Math.abs((b.id * 2654435761) | 0);
-    const wc = C(b.color || colours[seed % colours.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
+    const wc = C(b.color || TINT[b.use] || colours[seed % colours.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
     const seen = shot && roofColour(shot, b);
     if (seen) {      // 10 m pixels mix the roof with its yard, so the hue is brought out again
       const m = (seen[0] + seen[1] + seen[2]) / 3, [r, g, bl] = seen.map((v, k) => Math.max(0, Math.min(1, ((v + (v - m - cast[k]) * 1.8) * 0.9) / 255)));
       rc.lerp(new THREE.Color().setRGB(r, g, bl, THREE.SRGBColorSpace), 0.88);
     }
     const H = b.height, floors = type === 'shed' ? 1 : Math.max(1, Math.round(H / 3.1)), Y = b.top, L = b.low - 0.3;
-    const front = world.street(b.ring[0][0], b.ring[0][1], 34, (r) => r.drive && !/service|track/.test(r.kind));
-    const shops = type !== 'home' && type !== 'shed' && floors > 1 && front && (/retail|commercial|supermarket/.test(b.kind) || seed % 5 < 3);
-    const low = (chunk[shops ? 'shop' : type + '0'] ??= bag());
+    // shop windows only where the map knows a shop, a cafe and the like
+    const shopHouse = type !== 'shed' && !b.signs && /^(retail|supermarket|kiosk)$/.test(b.kind), low = (chunk[type + '0'] ??= bag()), window0 = (chunk.shop ??= bag());
     if (photo) rc.set(0xffffff);
     for (const r of [b.ring, ...b.holes]) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], l = Math.hypot(bx - ax, bz - az);
       if (l < 0.01) continue;
       const nx = -(bz - az) / l, nz = (bx - ax) / l;
-      const u = l < bay * 0.45 ? 0 : Math.max(1, Math.round(l / bay));      // whole windows only; short walls stay blank
+      const signs = r === b.ring ? (b.signs || []).filter((s) => s.sign.i === i) : [];
+      const u = l < bay * 0.45 && !signs.length ? 0 : Math.max(1, Math.round(l / bay));      // whole windows only; short walls stay blank
       // where this wall starts in the picture: neighbours must not repeat each other
       const su = (seed + i * 3) % 4, sv = (seed >> 3) % 4;
-      const quad = (d, y0, y1, a0, a1, v0, v1, s0, s1) => {
-        for (const [x, y, z, s, t, k] of [[ax, y0, az, a0, v0, s0], [bx, y0, bz, a1, v0, s0], [bx, y1, bz, a1, v1, s1], [ax, y0, az, a0, v0, s0], [bx, y1, bz, a1, v1, s1], [ax, y1, az, a0, v1, s1]]) {
+      const quad = (d, y0, y1, a0, a1, v0, v1, s0, s1, f0 = 0, f1 = 1) => {
+        const x0 = ax + (bx - ax) * f0, z0 = az + (bz - az) * f0, x1 = ax + (bx - ax) * f1, z1 = az + (bz - az) * f1;
+        for (const [x, y, z, s, t, k] of [[x0, y0, z0, a0, v0, s0], [x1, y0, z1, a1, v0, s0], [x1, y1, z1, a1, v1, s1], [x0, y0, z0, a0, v0, s0], [x1, y1, z1, a1, v1, s1], [x0, y1, z0, a0, v1, s1]]) {
           d.p.push(x, y, z); d.n.push(nx, 0, nz); d.u.push(s, t); d.c.push(wc.r * k, wc.g * k, wc.b * k);
         }
       };
@@ -111,8 +114,22 @@ function buildHouses(city, world, scene, photo, shot) {
       if (!u) { quad(plain, base + 0.35, Y, 0, 0, 0, 0, 0.8, 1); }
       else {
         const v = 0.35 / (H / floors);
-        quad(low, base + 0.35, first, su / 4, (su + u) / 4, v, 1, 0.78, 0.96);
+        const step = l / u, glass = (k) => shopHouse || signs.some((s) => GROUPS[s.group].shop && s.sign.at + s.sign.w * 0.3 > k * step && s.sign.at - s.sign.w * 0.3 < (k + 1) * step);
+        for (let k = 0; k < u;) {                                                             // runs of bays: with a shop window or without
+          const g = glass(k); let e = k + 1;
+          while (e < u && glass(e) === g) e++;
+          quad(g ? window0 : low, base + 0.35, first, (su + k) / 4, (su + e) / 4, v, 1, 0.78, 0.96, k / u, e / u);
+          k = e;
+        }
         if (floors > 1) quad(wall, first, Y, su / 4, (su + u) / 4, sv / 4, (sv + floors - 1) / 4, 0.94, 1);
+      }
+      for (const s of signs.filter((q) => !q.sign.mute)) {                                                                // the sign: a board a little off the wall
+        const { at, w } = s.sign, h = w / ASPECT, tx = (bx - ax) / l, tz = (bz - az) / l, o = 0.17, P = (k, q) => [ax + tx * k + nx * q, az + tz * k + nz * q];
+        const y = Math.min(Math.max(base + (H / floors) * 0.86, relief.at(s.x, s.z) + 2.3), Y - h / 2 - 0.05), A = P(at - w / 2, o), D = P(at + w / 2, o), I = P(at - w / 2, 0), J = P(at + w / 2, 0);
+        spots.push({ place: s, a: A, b: D, y, h, n: [nx, nz] });
+        const side = (a, d, y0, y1, n) => { for (const [q, yy] of [[a, y0], [d, y0], [d, y1], [a, y0], [d, y1], [a, y1]]) { plain.p.push(q[0], yy, q[1]); plain.n.push(...n); plain.u.push(0, 0); plain.c.push(0.05, 0.055, 0.06); } };
+        side(I, A, y - h / 2, y + h / 2, [-tx, 0, -tz]); side(D, J, y - h / 2, y + h / 2, [tx, 0, tz]);
+        for (const [yy, ny] of [[y + h / 2, 1], [y - h / 2, -1]]) for (const q of [I, A, D, I, D, J]) { plain.p.push(q[0], yy, q[1]); plain.n.push(0, ny, 0); plain.u.push(0, 0); plain.c.push(0.05, 0.055, 0.06); }
       }
       if (H > 4 && type !== 'home') {                                                         // the cornice
         const e = 0.22, ox = nx * e, oz = nz * e, y0 = Y - 0.22, y1 = Y + 0.4, tx = ((bx - ax) / l) * e, tz = ((bz - az) / l) * e;
@@ -145,6 +162,17 @@ function buildHouses(city, world, scene, photo, shot) {
     const all = [b.ring, ...b.holes].flat();
     const V = (r) => r.map((p) => new THREE.Vector2(p[0], -p[1]));
     for (const f of THREE.ShapeUtils.triangulateShape(V(b.ring), b.holes.map(V))) for (const i of f) if (all[i]) top(all[i][0], Y, all[i][1], 0, 1, 0);
+    if (b.faith === 'muslim' || b.faith === 'christian') {       // a dome over the middle
+      const xs = b.ring.map((p) => p[0]), zs = b.ring.map((p) => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+      const R = Math.min(6.5, 0.27 * Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)));
+      if (R > 1 && inRing(cx, cz, b.ring)) {
+        const top2 = C(b.faith === 'muslim' ? 0x2a9d97 : 0xd8a838);
+        for (const [g, c] of [[new THREE.CylinderGeometry(R * 1.02, R * 1.05, R * 0.6, 20).translate(0, R * 0.3, 0), wc], [new THREE.SphereGeometry(R, 20, 10, 0, 7, 0, Math.PI / 2).scale(1, 1.15, 1).translate(0, R * 0.6, 0), top2], [new THREE.ConeGeometry(R * 0.05, R * 0.7, 6).translate(0, R * 2.05, 0), C(0xe0b84a)]]) {
+          const q = g.toNonIndexed(), P = q.attributes.position, N = q.attributes.normal;
+          for (let k = 0; k < P.count; k++) { plain.p.push(P.getX(k) + cx, P.getY(k) + Y, P.getZ(k) + cz); plain.n.push(N.getX(k), N.getY(k), N.getZ(k)); plain.u.push(0, 0); plain.c.push(c.r, c.g, c.b); }
+        }
+      }
+    } else
     // a lift house or a stair exit on tall flat roofs
     if (floors > 3) {
       const cx = b.ring.reduce((q, p) => q + p[0], 0) / b.ring.length, cz = b.ring.reduce((q, p) => q + p[1], 0) / b.ring.length;
@@ -158,6 +186,7 @@ function buildHouses(city, world, scene, photo, shot) {
       }
     }
   }
+  buildSigns(spots.sort((a, b) => Math.hypot(...a.a) - Math.hypot(...b.a)), scene);
   const mats = facadeMaterials();
   mats.roof = new THREE.MeshLambertMaterial({ vertexColors: true, map: photo });
   if (!photo) dress(mats.roof, { detail: 'plaster', size: 3.5, strength: 0.8 });
@@ -297,10 +326,10 @@ function buildTrees(city, world, scene, crowns) {
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   // the crown map knows where trees really stand; without it parks are planted at random
   const list = [];
-  const water = city.areas.filter((a) => a.kind === 'water' && a.ring);
+  const water = city.areas.filter((a) => a.kind === 'water' && a.ring), signed = city.buildings.flatMap((b) => b.signs || []);      // names stay readable
   const clear = (x, z) => {
     const s = world.street(x, z, 16, (r) => r.drive);
-    return !(s && s.d < s.road.width / 2 + 0.6) && !world.inside(x, z) && !water.some((a) => inRing(x, z, a.ring));
+    return !(s && s.d < s.road.width / 2 + 0.6) && !world.inside(x, z) && !signed.some((p) => Math.hypot(p.x - x, p.z - z) < 5) && !water.some((a) => inRing(x, z, a.ring));
   };
   for (const [x, z, h] of crowns || []) if (list.length < 6000 && clear(x, z)) list.push([x, z, h]);
   if (!list.length) list.push(...city.trees.slice(0, 2500));
@@ -504,7 +533,8 @@ export function makeStage(view) {
     hemi.intensity = m.fill; sun.intensity = m.power;
     beam.intensity = m.glow * 170; beam.visible = m.glow > 0.3;
     document.querySelector('#hud').classList.toggle('dark', m.glow > 0.6);
-    const l = scene.userData.lamps;
+    const l = scene.userData.lamps, signs = scene.userData.signs;
+    if (signs) signs.emissiveIntensity = m.glow * 0.85;
     if (l) { l.pools.visible = m.glow > 0.05; l.pools.material.opacity = m.glow; l.bulb.color.setHex(m.glow > 0.3 ? 0xffe2ae : 0x9aa0a2); }
   };
   // the shadow window follows the player in whole steps, otherwise shadow edges crawl
