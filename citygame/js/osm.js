@@ -200,6 +200,9 @@ export function buildingHeight(t, id) {
   return 4 + r * 6;
 }
 
+// lands where blocks of flats are mostly panel houses: the former USSR, roughly
+export const panelLand = (lat, lon) => (lat > 53.9 && lon > 20.9 && lon < 27.5) || (lat > 45.4 && lon >= 27.5 && lon < 88 && !(lat < 47.5 && lon < 28.2)) || (lat > 50 && lon >= 88) || (lat > 41.3 && lon > 41.5 && lon < 80.5) || (lat > 38.4 && lon > 43.6 && lon < 50.5) || (lat > 36.6 && lon > 53.5 && lon < 75);
+
 function areaKind(t) {
   if (t.natural === 'water' || t.waterway === 'riverbank') return 'water';
   if (t.natural === 'sand' || t.natural === 'beach' || t.leisure === 'playground') return 'sand';
@@ -214,7 +217,7 @@ function areaKind(t) {
 export function parse(json, lat0, lon0) {
   const P = projector(lat0, lon0), M = HALF + MARGIN;
   const city = { lat: lat0, lon: lon0, buildings: [], roads: [], areas: [], trees: [], places: [], fences: [], gates: [], crossings: [] };
-  const line = (g) => (g || []).filter(Boolean).map(P);
+  const east = panelLand(lat0, lon0), line = (g) => (g || []).filter(Boolean).map(P);
   const near = (r) => r.some((p) => Math.abs(p[0]) < M && Math.abs(p[1]) < M);
   const partOf = new Set();
 
@@ -224,7 +227,7 @@ export function parse(json, lat0, lon0) {
     if (!ring || !near(ring)) return;
     city.buildings.push({
       id, ring, holes: holes.map((h) => cleanRing(h, false)).filter(Boolean), height: buildingHeight(t, id), guessed: !(num(t.height) > 1.5 || num(t['building:levels']) > 0),
-      kind: t.building, color: /^#[0-9a-f]{6}$/i.test(t['building:colour'] || '') ? t['building:colour'] : null,
+      kind: t.building, east, skin: t['building:material'] || t['building:facade:material'] || '', color: /^#[0-9a-f]{6}$/i.test(t['building:colour'] || '') ? t['building:colour'] : null,
     });
   };
 

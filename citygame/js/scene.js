@@ -93,7 +93,7 @@ function buildHouses(city, world, scene, photo, shot) {
   const cast = [0, 0, 0];
   if (shot) { for (let i = 0; i < shot.length; i++) cast[i % 3] += (shot[i] * 3) / shot.length; const m = (cast[0] + cast[1] + cast[2]) / 3; for (let k = 0; k < 3; k++) cast[k] -= m; }
   for (const b of city.buildings) {
-    const type = facadeType(b), { bay, colours } = TYPES[type];
+    const type = facadeType(b), { bay, colours, floor = 3.1 } = TYPES[type];
     const k = `${Math.floor(b.ring[0][0] / SIZE)},${Math.floor(b.ring[0][1] / SIZE)}`;
     if (!chunks.has(k)) chunks.set(k, {});
     const chunk = chunks.get(k), wall = (chunk[type] ??= bag()), roof = (chunk.roof ??= bag()), plain = (chunk.plain ??= bag());
@@ -105,7 +105,7 @@ function buildHouses(city, world, scene, photo, shot) {
       rc.lerp(new THREE.Color().setRGB(r, g, bl, THREE.SRGBColorSpace), 0.88);
     }
     const holy = b.faith === 'christian' || b.faith === 'muslim';
-    const H = b.height, floors = type === 'shed' ? 1 : Math.max(1, Math.round(H / 3.1)), Y = b.top, L = b.low - 0.3;
+    const H = b.height, floors = type === 'shed' ? 1 : Math.max(1, Math.round(H / floor)), Y = b.top, L = b.low - 0.3;
     // shop windows only where the map knows a shop, a cafe and the like
     const shopHouse = type !== 'shed' && !b.signs && /^(retail|supermarket|kiosk)$/.test(b.kind), low = (chunk[type + '0'] ??= bag()), window0 = (chunk.shop ??= bag());
     if (photo) rc.set(0xffffff);

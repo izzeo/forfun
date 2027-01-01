@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { dress, canvas, texture } from './look.js';
 
-export const Car = { axle: 1.24, track: 0.8, wheel: 0.345 };
+export const Car = { axle: 1.24, track: 0.775, wheel: 0.345 };
 const ARCH = 0.39;
 
 // smooth curve through [z, value] points
@@ -51,7 +51,7 @@ const PANELS = `
     if (ax > 0.7 && c.y > 0.3) { d = min(abs(c.z - 0.66 - 0.05 * (c.y - 0.5)), abs(c.z + 0.56)); if (c.z > 0.66 || c.z < -0.56) d = max(d, 0.0); if (c.z > -0.56 && c.z < 0.66) d = min(d, abs(c.y - 0.31)); }
     if (c.z > 0.98 && ax < 0.62) d = min(d, abs(ax - 0.5 - 0.06 * (c.z - 1.0) + 0.12 * smoothstep(1.5, 2.0, c.z)));
     if (c.z < -1.66) d = min(d, abs(c.y - 0.6) + (ax > 0.4 ? 0.0 : 0.02));
-    if (c.z > 1.7) d = min(d, abs(c.y - 0.475));
+    if (c.z > 1.7) d = min(d, abs(c.y - 0.53 - 0.03 * ax));
     diffuseColor.rgb *= mix(0.12, 1.0, smoothstep(0.003, 0.008, d));
     // tail lamps: dark red glass, a bright line inside, a thin strip between them
     if (c.z < -1.7) {
@@ -63,7 +63,13 @@ const PANELS = `
       if (ax > 0.5 && ax < 0.78 && abs(c.y - 0.475) < 0.012) { diffuseColor.rgb = vec3(0.2, 0.004, 0.004); }
     }
     // air intakes in the front bumper
-    if (c.z > 1.7) { float hole = smoothstep(0.0, e, 0.05 - abs(c.y - 0.335)) * max(smoothstep(0.0, e, 0.3 - ax), smoothstep(0.0, e, ax - 0.37) * smoothstep(0.0, e, 0.72 - ax)); float s = abs(fract(c.y / 0.022) - 0.5); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.006 + 0.02 * step(0.36, s)), hole); } }`;
+    if (c.z > 1.7) {
+      vec2 m = abs(vec2(c.x, c.y - 0.3)) - vec2(0.33 - 0.5 * (0.3 - c.y), 0.036), o = abs(vec2(ax - 0.57, c.y - 0.315)) - vec2(0.1 - 0.25 * (c.y - 0.315), 0.052);
+      float k = min(length(max(m, 0.0)) + min(max(m.x, m.y), 0.0), length(max(o, 0.0)) + min(max(o.x, o.y), 0.0)) - 0.012, s = abs(fract(c.y / 0.024) - 0.5);
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.03), vec3(0.005 + 0.03 * smoothstep(0.34, 0.4, s)), smoothstep(-0.006, -0.011, k)), smoothstep(0.003, -0.002, k));
+      // day lights: a thin bright line above the side intakes
+      float l = smoothstep(0.0, e, 0.006 - abs(c.y - 0.392 - 0.06 * (ax - 0.5))) * smoothstep(0.0, e, 0.1 - abs(ax - 0.58)); win = max(win, l); emit = mix(emit, vec3(2.6, 2.5, 2.3), l);
+      diffuseColor.rgb = mix(vec3(0.012), diffuseColor.rgb, smoothstep(0.222, 0.228, c.y)); } }`;
 
 // Dents: the body gives way where it was struck, the bonnet folds, glass cracks, a burnt car is black.
 // hurt: front, back, right, left; wear: soot, lamps out
@@ -100,10 +106,10 @@ function hurtable(m, body) {
 // fine: the full model; otherwise a light one for cars far away
 let MATS = null;
 export function carParts(fine = true) {
-  const low = curve([[-2.15, 0.46], [-2.08, 0.34], [-1.7, 0.25], [1.7, 0.21], [2.05, 0.23], [2.15, 0.34]]);
-  const mid = curve([[-2.15, 0.6], [-2.11, 0.73], [-1.98, 0.83], [-1.6, 0.925], [-1, 0.965], [-0.3, 0.95], [0.6, 0.925], [1, 0.86], [1.5, 0.76], [1.88, 0.65], [2.07, 0.54], [2.15, 0.43]]);
-  const edge = curve([[-2.15, 0.57], [-2.11, 0.68], [-1.98, 0.765], [-1.6, 0.83], [-1.24, 0.865], [-0.5, 0.84], [0.3, 0.83], [0.9, 0.825], [1.24, 0.815], [1.6, 0.755], [1.88, 0.62], [2.07, 0.49], [2.15, 0.41]]);
-  const wide = curve([[-2.15, 0.76], [-2.05, 0.83], [-1.7, 0.905], [-1.24, 0.94], [-0.55, 0.885], [0.3, 0.875], [1.24, 0.915], [1.7, 0.87], [2, 0.79], [2.15, 0.7]]);
+  const low = curve([[-2.15, 0.46], [-2.08, 0.34], [-1.7, 0.25], [1.7, 0.2], [2.05, 0.19], [2.15, 0.225]]);
+  const mid = curve([[-2.15, 0.6], [-2.11, 0.73], [-1.98, 0.83], [-1.6, 0.925], [-1, 0.965], [-0.3, 0.95], [0.6, 0.925], [1, 0.86], [1.5, 0.76], [1.88, 0.65], [2.07, 0.565], [2.15, 0.49]]);
+  const edge = curve([[-2.15, 0.57], [-2.11, 0.68], [-1.98, 0.765], [-1.6, 0.83], [-1.24, 0.865], [-0.5, 0.84], [0.3, 0.83], [0.9, 0.825], [1.24, 0.815], [1.6, 0.755], [1.88, 0.62], [2.07, 0.525], [2.15, 0.455]]);
+  const wide = curve([[-2.15, 0.76], [-2.05, 0.83], [-1.7, 0.905], [-1.24, 0.94], [-0.55, 0.885], [0.3, 0.875], [1.24, 0.935], [1.7, 0.885], [2, 0.79], [2.15, 0.7]]);
   const A = fine ? 14 : 5, zs = fine ? [-2.15, -2.135, -2.11, -2.06, -1.98, -1.86, -1.74, -0.7, -0.5, -0.3, -0.1, 0.1, 0.3, 0.5, 0.7, 1.72, 1.8, 1.88, 1.96, 2.03, 2.08, 2.12, 2.15] : [-2.15, -2.11, -1.98, -1.74, 0, 1.74, 1.96, 2.12, 2.15];
   for (const c of [-Car.axle, Car.axle]) for (let i = 0; i <= A; i++) zs.push(c - Math.cos((i / A) * Math.PI) * ARCH);
   zs.sort((a, b) => a - b);
@@ -116,7 +122,7 @@ export function carParts(fine = true) {
   // bumpers are round when seen from above
   const shell = loft(zs, half, (x, z) => z - Math.sign(z) * 0.2 * (Math.abs(x) / 0.9) ** 2.4 * Math.max(0, Math.min(1, (Math.abs(z) - 1.66) / 0.45)));
   // end caps
-  const cap = (s) => loft([0, 1].map((k) => s * (2.15 + k * 0.008)).sort((a, b) => a - b), (z) => { const k = Math.abs(z) > 2.151 ? 0.02 : 1, q = Math.sign(z) * 2.15, m = (low(q) + mid(q)) / 2; return half(q).map(([x, y]) => [x * k, m + (y - m) * k]); }, (x, z) => z - Math.sign(z) * 0.2 * (Math.abs(x) / 0.9) ** 2.4);
+  const cap = (s) => loft([0, 1].map((k) => s * (2.15 + k * 0.008)).sort((a, b) => a - b), (z) => { const k = Math.abs(z) > 2.151 ? 0.02 : 1, q = Math.sign(z) * 2.15, m = (low(q) + mid(q)) / 2, h = half(q), y0 = low(q); return [...[0, 0.33, 0.66].map((t) => [h[0][0] * t, y0]), ...h].map(([x, y]) => [x * k, m + (y - m) * k]); }, (x, z) => z - Math.sign(z) * 0.2 * (Math.abs(x) / 0.9) ** 2.4);
   const body = merge([shell, cap(1), cap(-1)]);
   const roof = curve([[-1.86, 0.88], [-1.5, 1.005], [-1, 1.16], [-0.5, 1.262], [-0.08, 1.295], [0.24, 1.275], [0.58, 1.14], [1.02, 0.89]]);
   const base = curve([[-1.86, 0.5], [-1.3, 0.69], [-0.5, 0.765], [0.3, 0.765], [0.8, 0.72], [1.02, 0.66]]);
@@ -127,21 +133,22 @@ export function carParts(fine = true) {
   }).toNonIndexed(), cp = cabin.attributes.position;
   cabin.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: cp.count * 2 }, (_, i) => (i % 2 ? 0 : roof(cp.getZ(i >> 1)) - cp.getY(i >> 1))), 2));
   const trim = merge([
-    box(1.3, 0.14, 4.0, 0, 0.27, 0), ...both((s) => box(0.05, 0.05, 1.66, s * 0.83, 0.215, 0)),
+    box(1.3, 0.14, 3.9, 0, 0.28, -0.05), ...(fine ? [loft([1.78, 2.0, 2.12, 2.175], (z) => [[0.8 - 0.35 * (z - 1.78), 0.186], ...[1, 0.75, 0.5, 0.25, 0].map((k) => [k * (0.8 - 0.35 * (z - 1.78)), 0.2])], (x, z) => z - 0.2 * (Math.abs(x) / 0.9) ** 2.4), box(0.012, 0.05, 0.1, 0.2, 0.28, 2.1)] : []), ...both((s) => box(0.05, 0.05, 1.66, s * 0.83, 0.215, 0)),
     ...both((s) => blob(0.1, 0.06, 0.06, s * 0.93, 0.965, 0.6, 0, s * 0.2)), ...both((s) => box(0.14, 0.02, 0.04, s * 0.83, 0.925, 0.6)),
     ...(fine ? [-1, 1].flatMap((s) => [1, -1].map((e) => new THREE.CylinderGeometry(ARCH + 0.01, ARCH + 0.01, 0.26, 22).rotateZ(Math.PI / 2).translate(s * 0.62, Car.wheel, e * Car.axle))) : []),
+    ...(fine ? [-1, 1].flatMap((s) => [1, -1].map((e) => { const g = new THREE.CylinderGeometry(ARCH + 0.004, ARCH + 0.004, 0.16, 22, 1, true).rotateZ(Math.PI / 2).translate(s * 0.79, Car.wheel, e * Car.axle).toNonIndexed(), a = g.attributes.position; for (let i = 0; i < a.count; i += 3) { const p = [a.getX(i), a.getY(i), a.getZ(i)]; a.setXYZ(i, a.getX(i + 1), a.getY(i + 1), a.getZ(i + 1)); a.setXYZ(i + 1, ...p); } g.computeVertexNormals(); return g; })) : []),
     box(1.0, 0.05, 0.12, 0, 0.255, -2.06), ...[-0.3, 0, 0.3].map((x) => box(0.02, 0.09, 0.16, x, 0.27, -2.06)), ...both((s) => box(0.3, 0.02, 0.05, s * 0.24, 0.893, 0.93)),
   ]);
   const chrome = merge([...[-0.6, -0.5, 0.5, 0.6].flatMap((x) => (fine ? [tube(0.044, 0.2, x, 0.315, -1.99), tube(0.037, 0.2, x, 0.315, -1.99).scale(1, 1, -1).translate(0, 0, -3.98), new THREE.TorusGeometry(0.0405, 0.005, 6, 16).translate(x, 0.315, -2.09)] : [box(0.08, 0.08, 0.1, x, 0.315, -2.04)])),
     ...both((s) => blob(0.012, 0.012, 0.085, s * 0.888, 0.735, -0.42))]);
-  const plates = [[2.158, 0.4, 1], [-2.166, 0.5, -1]].map(([z, y, s]) => new THREE.PlaneGeometry(0.46, 0.115).rotateY(s > 0 ? 0 : Math.PI).translate(0, y, z));
+  const plates = [[2.163, 0.428, 1], [-2.166, 0.5, -1]].map(([z, y, s]) => new THREE.PlaneGeometry(0.46, 0.115).rotateY(s > 0 ? 0 : Math.PI).translate(0, y, z));
   const plate = merge(plates); plate.setAttribute('uv', new THREE.Float32BufferAttribute(plates.flatMap((p) => [...p.toNonIndexed().attributes.uv.array]), 2));
   // round head lamps set into the fenders: a chrome ring, clear glass, a bright core
   const lampAt = (f) => both((s) => f(s * 0.66, 0.735, 1.735, -0.62, s * 0.3));
   const front = merge(lampAt((x, y, z, a, b) => blob(0.072, 0.072, 0.03, x, y + 0.012, z + 0.018, a, b))), lens = merge(lampAt((x, y, z, a, b) => blob(0.118, 0.118, 0.045, x, y, z, a, b)));
   const ring = merge(lampAt((x, y, z, a, b) => new THREE.TorusGeometry(0.118, 0.012, 8, 28).rotateX(a).rotateY(b).translate(x, y, z)));
   // wheels: rounded tyre, rim with five double spokes, brake disc with a red caliper
-  const W = Car.wheel, tyre = new THREE.LatheGeometry([[0.25, -0.1], [0.315, -0.118], [W - 0.012, -0.1], [W, -0.06], [W, 0.06], [W - 0.012, 0.1], [0.315, 0.118], [0.25, 0.1]].map(([r, y]) => new THREE.Vector2(r, y)), fine ? 32 : 10).rotateZ(-Math.PI / 2);
+  const W = Car.wheel, tyre = new THREE.LatheGeometry((fine ? [[0.25, -0.088], [0.268, -0.101], [0.315, -0.107], [W - 0.02, -0.1], [W - 0.005, -0.084], ...[-0.05, 0, 0.05].flatMap((y) => [[W, y - 0.011], [W - 0.014, y - 0.006], [W - 0.014, y + 0.006], [W, y + 0.011]]), [W - 0.005, 0.084], [W - 0.02, 0.1], [0.315, 0.107], [0.268, 0.101], [0.25, 0.088]] : [[0.25, -0.1], [W, -0.1], [W, 0.1], [0.25, 0.1]]).map(([r, y]) => new THREE.Vector2(r, y)), fine ? 32 : 10).rotateZ(-Math.PI / 2);
   const spokes = Array.from({ length: 10 }, (_, i) => box(0.026, 0.205, 0.026, 0.085, 0.145, 0).rotateX(((i >> 1) / 5) * Math.PI * 2 + (i % 2 ? 0.15 : -0.15)));
   const rim = !fine ? new THREE.CylinderGeometry(0.22, 0.22, 0.21, 5).rotateZ(Math.PI / 2) : merge([...spokes, new THREE.CylinderGeometry(0.05, 0.06, 0.05, 14).rotateZ(Math.PI / 2).translate(0.085, 0, 0), new THREE.TorusGeometry(0.247, 0.013, 8, 36).rotateY(Math.PI / 2).translate(0.1, 0, 0)]);
   const disc = new THREE.CylinderGeometry(0.19, 0.19, 0.1, 24).rotateZ(Math.PI / 2), barrel = new THREE.CylinderGeometry(0.25, 0.25, 0.1, 24, 1).rotateZ(Math.PI / 2).translate(-0.03, 0, 0);

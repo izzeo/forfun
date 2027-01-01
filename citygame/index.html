@@ -7,7 +7,7 @@
 <meta name="description" content="Прогулка и езда по вашему настоящему району в 3D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#bfe0ef">
+<meta name="theme-color" content="#2f4470">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff7a3d'/%3E%3Cpath d='M16 5l9 21-9-5-9 5z' fill='white'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
@@ -41,18 +41,9 @@
 </div>
 
 <main id="home" class="screen">
-  <svg id="art" viewBox="0 0 800 420" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-    <circle cx="590" cy="120" r="52" fill="#fff3cf"/>
-    <g fill="#9fc6d8"><path d="M0 210h70v-60h60v90h50v-120h75v80h60v-50h70v100h60v-140h65v110h80v-60h60v90h70v-120h60v80h80v210H0z"/></g>
-    <g fill="#e9ddc7"><path d="M40 190h130v230H40z"/><path d="M640 160h120v260H640z"/></g>
-    <path fill="#c98f6b" d="M190 240h140v180H190z"/><path fill="#d9b48f" d="M470 215h150v205H470z"/>
-    <g id="wins" fill="#5d7486"></g>
-    <path fill="#c2bdb2" d="M0 345h800v75H0z"/><path fill="#55585d" d="M0 358h800v62H0z"/>
-    <path stroke="#f1eee2" stroke-width="4" stroke-dasharray="44 36" d="M0 392h800"/>
-    <g transform="translate(318 300)"><path fill="#ff7a3d" d="M4 62c0-16 8-22 34-25l28-22c6-5 14-7 24-7h26c13 0 21 4 28 12l16 18c18 2 26 9 26 24v10H4z"/><path fill="#1c2a33" d="M53 37l20-16c4-3 9-5 15-5h8v21zM104 16h13c9 0 14 3 19 9l10 12h-42z"/><g fill="#1b1b1d"><circle cx="45" cy="72" r="16"/><circle cx="147" cy="72" r="16"/></g><g fill="#c9ced3"><circle cx="45" cy="72" r="7"/><circle cx="147" cy="72" r="7"/></g></g>
-  </svg>
+  <picture><source media="(min-aspect-ratio: 1/1)" srcset="img/cover-wide.jpg"><img class="cover" src="img/cover.jpg" alt="" fetchpriority="high"></picture>
   <section>
-    <h1>Мой район</h1>
+    <h1>Мой <b>район</b></h1>
     <p>Город вокруг вас строится по настоящей карте. Выйдите на свою улицу, сядьте в машину и поезжайте.</p>
     <button id="here" class="main">Играть там, где я</button>
     <button id="choose">Выбрать место на карте</button>
@@ -68,6 +59,7 @@
 </div>
 
 <div id="load" class="screen" hidden>
+  <picture><source media="(min-aspect-ratio: 1/1)" srcset="img/cover-wide.jpg"><img class="cover" src="img/cover.jpg" alt=""></picture>
   <section><div id="spin"></div><h2 id="stage">Ищу вас на карте</h2><p id="detail"></p>
   <div id="fix" hidden><button id="again" class="main">Повторить</button><button id="other">Выбрать место на карте</button><button id="demo">Открыть вымышленный район</button></div></section>
 </div>

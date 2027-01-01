@@ -257,7 +257,7 @@ export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, 
       { vec3 i3 = texture2D(uInfo, vInfo).rgb, v = normalize(vWP - cameraPosition), n = normalize(vWN), r = reflect(v, n);
         float k = 0.22 + 0.7 * pow(1.0 - max(dot(-v, n), 0.0), 3.0), shine = texture2D(uCloudy, r.xy * 0.35 + vWP.xz * 0.004).g;
         r.y = abs(r.y) + 0.05;
-        outgoingLight = mix(outgoingLight, skyAt(r) * (0.55 + 0.9 * shine), i3.r * k);
+        outgoingLight = mix(outgoingLight, min(skyAt(r), vec3(5.0)) * (0.55 + 0.9 * shine), i3.r * k);      // the sun in a window is bright, not endless
         vec3 lamp = mix(vec3(1.0, 0.56, 0.2), vec3(0.75, 0.85, 1.0), i3.b);
         outgoingLight += lamp * i3.g * i3.g * uGlow * 1.25; }
       #include <opaque_fragment>`);

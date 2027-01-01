@@ -19,14 +19,6 @@ let map = null, target = null, broken = false;
 const engine = import('./game.js'); engine.catch(() => {});
 const session = (k, v) => { try { const old = sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else if (v !== undefined) sessionStorage.setItem(k, v); return old; } catch { return 'off'; } };
 
-{ // windows on the title picture
-  let s = '';
-  for (const [x, y, w, h] of [[40, 190, 130, 150], [190, 240, 140, 100], [470, 215, 150, 125], [640, 160, 120, 180]]) {
-    for (let a = x + 16; a < x + w - 16; a += 26) for (let b = y + 16; b < y + h - 16; b += 30) s += `<path d="M${a} ${b}h14v18h-14z"/>`;
-  }
-  $('#wins').innerHTML = s;
-}
-
 function stage(title, detail = '', failed = false) {
   show('load');
   $('#load').classList.toggle('failed', failed);

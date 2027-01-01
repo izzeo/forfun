@@ -88,7 +88,19 @@ export class Camera2 {
         if (uRays > 0.0) { float d = length(at(uv0, texture2D(tDepth, uv0).r) - uEye); c.rgb += uSunCol * texture2D(tRays, uv0).r * uRays * mix(0.12, 1.0, smoothstep(6.0, 140.0, d)); }      // shafts hang in the air between, not on what is near
         vec2 e = uv0 - 0.5; c.rgb *= 1.0 - 0.55 * dot(e, e);
         c.rgb = film(c.rgb); c.rgb = mix(1.055 * pow(c.rgb, vec3(0.41667)) - 0.055, c.rgb * 12.92, step(c.rgb, vec3(0.0031308)));
-        gl_FragColor = vec4(c.rgb + (dither(gl_FragCoord.xy) - 0.5) / 200.0, 1.0);
+        gl_FragColor = vec4(c.rgb + (dither(gl_FragCoord.xy) - 0.5) / 200.0, dot(c.rgb, vec3(0.3, 0.59, 0.11)));
+      }`);
+    // Bright light against a dark edge leaves steps that multisampling cannot hide: the finished picture is smoothed along its edges.
+    this.edge = pass({ tCol: tex() }, `uniform sampler2D tCol; uniform vec2 uTexel;
+      void main() {
+        vec2 t = uTexel; vec4 c = texture2D(tCol, uv0); float m = c.a, a = texture2D(tCol, uv0 - t).a, b = texture2D(tCol, uv0 + vec2(t.x, -t.y)).a, d = texture2D(tCol, uv0 + vec2(-t.x, t.y)).a, e = texture2D(tCol, uv0 + t).a;
+        float lo = min(m, min(min(a, b), min(d, e))), hi = max(m, max(max(a, b), max(d, e)));
+        if (hi - lo > max(0.04, hi * 0.1)) {
+          vec2 v = vec2(d + e - a - b, a + d - b - e); v = clamp(v / (min(abs(v.x), abs(v.y)) + max((a + b + d + e) * 0.03, 0.008)), -8.0, 8.0) * t;
+          vec4 p = 0.5 * (texture2D(tCol, uv0 - v / 6.0) + texture2D(tCol, uv0 + v / 6.0)), q = p * 0.5 + 0.25 * (texture2D(tCol, uv0 - v * 0.5) + texture2D(tCol, uv0 + v * 0.5));
+          c = q.a < lo || q.a > hi ? p : q;
+        }
+        gl_FragColor = vec4(c.rgb, 1.0);
       }`);
   }
 
@@ -100,9 +112,9 @@ export class Camera2 {
     this.scene = make(1, { depthBuffer: true, samples: level.samples });
     this.scene.depthTexture = new THREE.DepthTexture(s.x, s.y, THREE.UnsignedIntType);
     this.mirror = level.mirror ? make(1 / level.mirror, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }) : null;
-    this.a = make(1); this.half = level.ao ? make(2) : null;
+    this.done = make(1, { type: THREE.UnsignedByteType }); this.a = make(1); this.half = level.ao ? make(2) : null;
     this.b = [4, 8, 16].map((k) => [make(k), make(k)]); this.ray = level.rays ? make(4) : null;
-    this.all = [this.scene, this.a, this.mirror, this.half, this.ray, ...this.b.flat()].filter(Boolean);
+    this.all = [this.scene, this.a, this.done, this.mirror, this.half, this.ray, ...this.b.flat()].filter(Boolean);
     this.u.uTexel.value.set(1 / s.x, 1 / s.y);
   }
   // what the wet road mirrors: the same scene from below the road plane, without the ground itself
@@ -153,7 +165,7 @@ export class Camera2 {
       if (from === x) { B.tCol.value = y.texture; B.uStep.value.set(0, 1 / x.height); this.run(this.blur, x); from = x; } else { B.tCol.value = x.texture; B.uStep.value.set(0, 1 / x.height); this.run(this.blur, y); from = y; }
     }
     const f = this.film.uniforms; f.tCol.value = this.a.texture; f.tB1.value = this.b[0][0].texture; f.tB2.value = this.b[1][1].texture; f.tB3.value = this.b[2][1].texture; f.tRays.value = this.ray?.texture || null; f.uBlur.value = q.blur ? blur : 0; f.uMine.value = mine ? 1 : 0;      // the car being driven is never blurred
-    this.run(this.film, null);
+    this.run(this.film, this.done); this.edge.uniforms.tCol.value = this.done.texture; this.run(this.edge, null);
     u.uOld.value.copy(u.uVP.value);
   }
 }
