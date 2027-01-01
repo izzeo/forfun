@@ -501,3 +501,41 @@ test('residents keep off the roadway except on crossings', () => {
 test('after a fright people come back to the pavement', () => {
   const w = cityOf([{ pts: [[-600, 0], [600, 0]] }]), l = w.walks.good[0], p = walker(w, l, { x: 3, z: 0.5, lost: true }); for (let i = 0; i < 240; i++) stepPed(p, 1 / 30, w, [], [], []); assert.ok(!w.walks.busy(p.x, p.z), `${p.x} ${p.z}`);
 });
+
+// ---- traffic and city houses
+import { Traffic, lanes } from '../js/traffic.js';
+import { panelLand, keepLeft } from '../js/osm.js';
+
+const avenue = (extra = {}) => {      // one straight street along the x axis, 14 m wide
+  const city = parse({ elements: [{ type: 'way', id: 1, tags: { highway: 'primary', lanes: '4', ...extra }, geometry: [{ lat: 38.56, lon: 68.776 }, { lat: 38.56, lon: 68.784 }] }] }, 38.56, 68.78);
+  return new World(city);
+};
+const run = (w, at, people = [], s = 12, opt = {}) => {
+  let seed = 5; const cars = [], t = new Traffic(w, cars, { random: () => (seed = (seed * 16807) % 2147483647) / 2147483647, ...opt }), me = { x: 0, z: 200, y: 0 };
+  for (const [e, dir, k, lane] of at) { const c = { x: 1e5, z: 1e5, y: 0, yaw: 0, vx: 0, vz: 0, steer: 0, spin: 0 }; cars.push(c); t.pool.push(c); const [x, z, yaw] = t.start(c, w.edges[e], dir, k, lane); Object.assign(c, { x, z, yaw, vx: Math.sin(yaw) * c.ai.v, vz: Math.cos(yaw) * c.ai.v }); }
+  let hits = 0; for (let i = 0; i < s * 60; i++) { t.step(1 / 60, people, me, () => false); collideCars(cars, () => hits++); }
+  return { cars, hits, t };
+};
+
+test('traffic keeps to its side of the street, and to the other one where that is the law', () => {
+  const w = avenue(), { cars: [c] } = run(w, [[0, 1, 0.2, 0]], [], 8);
+  assert.ok(c.x > -270 && c.ai.v > 5, 'it drives'); assert.ok(c.z > 0.8 && c.z < 6, `on the right, ${c.z}`);      // eastwards: the right hand is south
+  const { cars: [q] } = run(w, [[0, 1, 0.2, 0]], [], 8, { left: true }); assert.ok(q.z < -0.8, `on the left, ${q.z}`);
+  assert.ok(keepLeft(51.5, -0.12) && keepLeft(35.7, 139.7) && !keepLeft(38.56, 68.78) && !keepLeft(48.85, 2.35) && !keepLeft(40.75, -73.98));
+});
+test('a car stops before a person on the road and does not run into the one ahead', () => {
+  const w = avenue(), man = { x: 0, z: lanes(w.edges[0].road)[0], y: 0, hx: 0, hz: 0 };
+  const { cars, hits } = run(w, [[0, 1, 0.38, 0], [0, 1, 0.33, 0], [0, 1, 0.28, 0]], [man], 9);
+  assert.equal(hits, 0); for (const c of cars) assert.ok(Math.hypot(c.x - man.x, c.z - man.z) > 2.3, 'nobody is touched');
+});
+test('a car left on the road is passed by', () => {
+  const w = avenue(), z = lanes(w.edges[0].road)[0], left = { x: -60, z, y: 0, yaw: Math.PI / 2, vx: 0, vz: 0 };
+  let seed = 9; const cars = [left], t = new Traffic(w, cars, { random: () => (seed = (seed * 16807) % 2147483647) / 2147483647 }), c = { x: 0, z: 0, y: 0, yaw: 0, vx: 0, vz: 0, steer: 0, spin: 0 };
+  cars.push(c); t.pool.push(c); const [x, z0, yaw] = t.start(c, w.edges[0], 1, 0.3, 0); Object.assign(c, { x, z: z0, yaw, vx: Math.sin(yaw) * c.ai.v, vz: Math.cos(yaw) * c.ai.v });
+  let hits = 0; for (let i = 0; i < 1200; i++) { t.step(1 / 60, [], { x: 0, z: 200 }, () => false); collideCars(cars, () => hits++); if (c.x > 0) break; }
+  assert.equal(hits, 0); assert.ok(c.x > -50, `it went on, ${c.x}`);
+});
+test('panel houses belong to the former USSR only', () => {
+  for (const p of [[38.56, 68.78], [55.75, 37.6], [41.3, 69.25], [59.4, 24.7], [43.1, 131.9]]) assert.ok(panelLand(...p), String(p));
+  for (const p of [[40.75, -73.98], [48.85, 2.35], [41.0, 28.97], [35.7, 51.4], [39.9, 116.4], [25.2, 55.3]]) assert.ok(!panelLand(...p), String(p));
+});

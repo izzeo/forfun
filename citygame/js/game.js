@@ -1,6 +1,7 @@
 // The game itself: player, cars, passers-by, camera and the on-screen panel.
 import * as THREE from '../vendor/three.module.min.js';
-import { HALF, inRing } from './osm.js';
+import { HALF, inRing, keepLeft } from './osm.js';
+import { Traffic, carries } from './traffic.js';
 import { World, stepCar, carSpeed, collideCars, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
 import { settle, GROUPS } from './places.js';
 import { sunAt, TIMES } from './light.js';
@@ -21,7 +22,7 @@ import { pitched, facadeType } from './facade.js';
 
 const $ = (s) => document.querySelector(s);
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
-const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
+const PEDS = 45, CARS = 24, TRAFFIC = 18, STEP = 1 / 60, REACH = 3.6;
 
 export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null, guests = null, trees = null, sound = null } = {}) {
   const world = new World(city, relief), H = (x, z) => world.floor(x, z, me.y + 0.5, true);      // what the eye sees under it
@@ -65,12 +66,12 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     }
     return false;
   };
-  const drive = (r) => r.drive && !r.deck;
+  const drive = (r) => r.drive && !r.deck, calm = (e) => !carries(e.road) || e.road.width >= 11;      // on narrow streets with traffic nobody parks
   for (let d = 0; d < 160 && !cars.length; d += 6) for (let a = 0; a < 8 && !cars.length; a++) {
     const s = world.street(me.x + Math.cos(a * 0.785) * d, me.z + Math.sin(a * 0.785) * d, 40, drive);
     if (s) park(s);
   }
-  const roads = world.edges.filter((e) => drive(e.road) && e.len > 8);
+  const roads = world.edges.filter((e) => drive(e.road) && e.len > 8 && calm(e));
   for (let i = 0; i < 600 && cars.length < CARS && roads.length; i++) {
     const e = roads[Math.floor(Math.random() * roads.length)], t = 0.2 + Math.random() * 0.6;
     park({ road: e.road, x: e.a.x + (e.b.x - e.a.x) * t, z: e.a.z + (e.b.z - e.a.z) * t, yaw: Math.atan2(e.b.x - e.a.x, e.b.z - e.a.z) });
@@ -86,12 +87,16 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       if (score > best + 1e-6) { best = score; camYaw = me.yaw = a; }
     }
   }
+  const traffic = new Traffic(world, cars, { left: keepLeft(city.lat, city.lon), on: { horn: (c) => sound?.play('horn', 0.8, { x: c.x, z: c.z, far: 60, rate: 0.92 + (cars.indexOf(c) % 5) * 0.05 }) } });
+  for (let i = Traffic.suits(world, TRAFFIC); i > 0; i--) { const c = newCar({ x: 1e5, z: 1e5, y: 0 }); cars.push(c); traffic.add(c); traffic.spawn(c, me, null, 22); }
+  // would a car that appears or goes away there be noticed?
+  const hidden = (x, z, d) => d > 165 || (x - camera.position.x) * Math.sin(camYaw) + (z - camera.position.z) * Math.cos(camYaw) < 0 || (d > 45 && world.sight(camera.position.x, camera.position.y, camera.position.z, x, H(x, z) + 1.2, z) < 0.98);
   const carView = new Cars(Math.max(1, cars.length), scene);
   showTime();
   // real models take a moment to arrive; should they not, simpler people made by code step in
   const crowd = new Crowd(PEDS + 1, scene, guests || invite(city)); let people = crowd;
   setTimeout(() => { if (!crowd.ready) { people = state.people = new People(PEDS + 1, scene, city); const t = setInterval(() => { if (crowd.ready) { clearInterval(t); people.remove(); people = state.people = crowd; } }, 700); setTimeout(() => clearInterval(t), 90000); } }, 7000);
-  const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false }));
+  const peds = Array.from({ length: PEDS }, () => ({ phase: Math.random() * 6, alive: false })), walkers = [...peds, me];
   // the district: who lives here, remembers, talks (the hour comes from the button, or from the sun)
   const bubbles = new Bubbles($('#hud'), camera);
   const store = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -128,7 +133,8 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       const p = town.partner(); if (p && !(nearestCar() && carNear() < Math.hypot(p.x - me.x, p.z - me.z))) { me.yaw = Math.atan2(p.x - me.x, p.z - me.z); me.talk = 1.8; town.talk(p); return; }
       const c = nearestCar();
       if (c?.dmg?.hp <= 0) { toast('Эта машина разбита'); return; }
-      if (c) { setCar(c); idleLook = 9; sound?.enter(); sound?.radioOn(c); }
+      if (c && Math.hypot(c.vx, c.vz) > 4) { toast('Машина ещё едет'); return; }
+      if (c) { if (traffic.release(c)) { toast('Водитель уступил вам машину'); } setCar(c); idleLook = 9; sound?.enter(); sound?.radioOn(c); }
       return;
     }
     const c = me.car;
@@ -250,12 +256,13 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       const sp = Math.hypot(me.vx, me.vz);
       me.phase += dt * (2.5 + sp * 1.5); me.amp += ((sp > 0.2 ? Math.min(0.92, 0.25 + sp * 0.13) : 0) - me.amp) * Math.min(1, dt * 10);
     }
-    for (const c of cars) if (c !== me.car && (c.vx || c.vz)) {
+    me.hx = me.car ? 0 : me.vx; me.hz = me.car ? 0 : me.vz; traffic.step(dt, walkers, me, hidden);
+    for (const c of cars) if (c !== me.car && (c.vx || c.vz) && !traffic.drives(c)) {
       stepCar(c, { gas: 0, steer: 0, hand: false }, dt, world);
       const k = Math.exp(-1.2 * dt); c.vx *= k; c.vz *= k;
       if (Math.hypot(c.vx, c.vz) < 0.05) c.vx = c.vz = 0;
     }
-    { const v = collideCars(cars, (a, b, v, p, q) => { if (v > 3.2) { wound(a, v, p, 1.5); wound(b, v, q, 1.5); } }); if (me.car || v > 2) bang(v); }
+    { const v = collideCars(cars, (a, b, v, p, q) => { if (v > 3.2) { const own = [a, b].some((c) => c === me.car || c.mine), was = [a.mine, b.mine]; wound(a, v, p, 1.5); wound(b, v, q, 1.5); if (!own) [a.mine, b.mine] = was; } }); if (me.car || v > 2) bang(v); }
     fight.step(dt); ruin(dt);
     quiet -= dt;
     for (const c of cars) if (c === me.car || c.vx || c.vz || c.vy) world.settle(c, dt);
@@ -410,6 +417,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null); listen();
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, fx, wound, boom, town, parkour, fences };
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, traffic, fx, wound, boom, town, parkour, fences };
   return state;
 }

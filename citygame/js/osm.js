@@ -201,7 +201,10 @@ export function buildingHeight(t, id) {
 }
 
 // lands where blocks of flats are mostly panel houses: the former USSR, roughly
-export const panelLand = (lat, lon) => (lat > 53.9 && lon > 20.9 && lon < 27.5) || (lat > 45.4 && lon >= 27.5 && lon < 88 && !(lat < 47.5 && lon < 28.2)) || (lat > 50 && lon >= 88) || (lat > 41.3 && lon > 41.5 && lon < 80.5) || (lat > 38.4 && lon > 43.6 && lon < 50.5) || (lat > 36.6 && lon > 53.5 && lon < 75);
+export const panelLand = (lat, lon) => (lat > 53.9 && lon > 20.9 && lon < 27.5) || (lat > 45.4 && lon >= 27.5 && lon < 88 && !(lat < 47.5 && lon < 28.2)) || (lat > 50 && lon >= 88) || (lat > 42.3 && lon > 130.6 && lon < 139) || (lat > 41.3 && lon > 41.5 && lon < 80.5) || (lat > 38.4 && lon > 43.6 && lon < 50.5) || (lat > 36.6 && lon > 53.5 && lon < 75);
+
+// lands where one drives on the left, roughly
+export const keepLeft = (lat, lon) => (lat > 49.9 && lat < 61 && lon > -11 && lon < 1.8 && !(lat < 51.1 && lon > 1.45)) || (lat > 30 && lat < 46 && lon > 129.5 && lon < 146 && !(lat > 42.3 && lon < 139)) || (lat > 5 && lat < 30 && lon > 68.2 && lon < 92.6) || (lat > 24 && lat < 35 && lon > 66 && lon < 77) || (lat > 5.6 && lat < 20.5 && lon > 97.3 && lon < 105.6 && !(lat > 17.9 && lon > 102)) || (lat > -11 && lat < 7.5 && lon > 95 && lon < 141) || (lat < -10 && lon > 112) || (lat < 5 && lat > -35 && lon > 29 && lon < 42) || (lat < -17 && lon > 11.7 && lon < 33);
 
 function areaKind(t) {
   if (t.natural === 'water' || t.waterway === 'riverbank') return 'water';
@@ -280,7 +283,7 @@ export function parse(json, lat0, lon0) {
       const lanes = num(t.lanes);
       const width = Math.min(30, Math.max(1.2, num(t.width) || (drive && lanes ? lanes * 3.3 + 0.6 : base)));
       for (const part of clipLine(pts, M)) {
-        city.roads.push({ pts: part, width, drive, kind: t.highway, name: t['name:ru'] || t.name || '', cross: t.footway === 'crossing' || t.path === 'crossing', bridge: !!t.bridge && t.bridge !== 'no', layer: num(t.layer) ?? (t.bridge ? 1 : 0) });
+        city.roads.push({ pts: part, width, drive, way: t.oneway === '-1' ? -1 : /^(yes|true|1)$/.test(t.oneway || '') || /roundabout|circular/.test(t.junction || '') || (t.highway === 'motorway' && t.oneway !== 'no') ? 1 : 0, kind: t.highway, name: t['name:ru'] || t.name || '', cross: t.footway === 'crossing' || t.path === 'crossing', bridge: !!t.bridge && t.bridge !== 'no', layer: num(t.layer) ?? (t.bridge ? 1 : 0) });
       }
       continue;
     }
