@@ -7,6 +7,8 @@ export class Input {
       if (e.target.closest?.('input')) return;
       if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
       if (!e.repeat && (e.code === 'KeyE' || e.code === 'KeyF' || e.code === 'Enter')) this.onAct();
+      if (!e.repeat && e.code === 'KeyM') document.querySelector('#sound').click();
+      if (!e.repeat && e.code === 'KeyR') document.querySelector('#radio').click();
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));

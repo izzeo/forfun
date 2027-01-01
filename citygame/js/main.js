@@ -8,11 +8,12 @@ import { ARCGIS_KEY } from './config.js';
 import { Input } from './input.js';
 import { invite } from './crowd.js';
 import { grow } from './trees.js';
+import { Sound } from './sound.js';
 
 const $ = (s) => document.querySelector(s);
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
 const remember = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
-const input = new Input();
+const input = new Input(), sound = new Sound();
 let map = null, target = null;
 
 { // windows on the title picture
@@ -70,13 +71,14 @@ async function load(lat, lon) {
 async function play(city, extra = {}) {
   stage('Строю город', `Домов: ${city.buildings.length}, участков дорог: ${city.roads.length}`);
   await paint();
+  sound.load();
   try {
     const { startGame } = await import('./game.js');
     $('#hud').hidden = false;
-    const game = startGame(city, input, extra);
+    const game = startGame(city, input, { ...extra, sound });
     input.attach($('#view'), $('#stick'), $('#stick i'));
     for (const n of ['run', 'gas', 'brake', 'hand', 'act']) input.button($('#' + n), n);
-    $('#hint').textContent = 'WASD или стрелки: движение · Shift: бег · E: сесть и выйти · Пробел: занос · мышь: камера';
+    $('#hint').textContent = 'WASD или стрелки: движение · Shift: бег · E: сесть и выйти · R: радио · M: звук · Пробел: занос · мышь: камера';
     setTimeout(() => { $('#hint').hidden = true; }, 12000);
     show(null);
     const by = ['© OpenStreetMap', extra.relief && !extra.relief.flat && 'USGS', extra.photo && 'Powered by Esri', extra.sat?.houses && 'TUM', extra.sat?.trees && 'Meta', extra.sat?.shot && 'Copernicus'];

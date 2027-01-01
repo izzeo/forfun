@@ -1,18 +1,21 @@
 // The game itself: player, cars, passers-by, camera and the on-screen panel.
 import * as THREE from '../vendor/three.module.min.js';
-import { HALF } from './osm.js';
+import { HALF, inRing } from './osm.js';
 import { World, stepCar, carSpeed, collideCars, placePed, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
 import { settle, GROUPS } from './places.js';
 import { sunAt, TIMES } from './light.js';
 import { U } from './look.js';
 import { People } from './people.js';
 import { Crowd, invite } from './crowd.js';
+import { newMotor, runMotor, squeal } from './motor.js';
+import { STATIONS } from './sound.js';
 import { buildCity, Cars, makeStage } from './scene.js';
 
 const $ = (s) => document.querySelector(s);
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const PEDS = 45, CARS = 26, STEP = 1 / 60, REACH = 3.6;
 
-export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null, guests = null, trees = null } = {}) {
+export function startGame(city, input, { heading = null, relief, far = null, photo = null, sat = null, guests = null, trees = null, sound = null } = {}) {
   const world = new World(city, relief), H = (x, z) => world.floor(x, z, me.y + 0.5, true);      // what the eye sees under it
   const { renderer, scene, camera, light, watch, hour, quality, shoot } = makeStage($('#view'));
   const places = settle(city, world);
@@ -95,15 +98,17 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     }
     return best;
   };
+  const motor = newMotor();
   const setCar = (c) => {
     me.car = c;
     document.body.classList.toggle('driving', !!c);
     act.textContent = c ? 'Выйти' : 'Сесть';
+    Object.assign(motor, newMotor());
   };
   input.onAct = () => {
     if (!me.car) {
       const c = nearestCar();
-      if (c) { setCar(c); idleLook = 9; }
+      if (c) { setCar(c); idleLook = 9; sound?.enter(); sound?.radioOn(c); }
       return;
     }
     const c = me.car;
@@ -114,7 +119,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       if (world.inside(p.x, p.z) || (p.y = world.floor(p.x, p.z, c.y)) < c.y - 1.2 || world.sight(c.x, c.y + 1, c.z, p.x, p.y + 1, p.z) < 1 || world.push({ ...p }, 0.36)) continue;
       Object.assign(me, p, { yaw: c.yaw });
       c.vx = c.vz = 0;
-      setCar(null);
+      setCar(null); sound?.leave();
       return;
     }
     toast('Здесь не выйти, отъезжайте от стены');
@@ -154,11 +159,15 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   };
 
   // ---- one step of the simulation
-  const trail = []; let trailT = 0;
+  const trail = []; let trailT = 0, quiet = 0, wasWet = false, foot = 0;
+  const bang = (v) => { if (v > 1.5 && quiet <= 0) { quiet = 0.22; sound?.hit(v); } };
+  const greens = city.areas.filter((a) => a.ring && !['water', 'parking', 'paved'].includes(a.kind)), wets = city.areas.filter((a) => a.kind === 'water');
+  const onGrass = (x, z, y) => { if (world.deck(x, z, y) !== null || !greens.some((a) => inRing(x, z, a.ring))) return false; const s = world.street(x, z, 12); return !s || Math.hypot(s.x - x, s.z - z) > s.road.width / 2; };
   function step(dt) {
     if (me.car) {
       const imp = stepCar(me.car, input.car(), dt, world);
       if (imp > 7) navigator.vibrate?.(60);
+      bang(imp);
       me.x = me.car.x; me.z = me.car.z; me.y = me.car.y; me.vx = me.car.vx; me.vz = me.car.vz;
     } else {
       const [ix, iy] = input.axis(), l = Math.min(1, Math.hypot(ix, iy));
@@ -189,10 +198,16 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
       const k = Math.exp(-1.2 * dt); c.vx *= k; c.vz *= k;
       if (Math.hypot(c.vx, c.vz) < 0.05) c.vx = c.vz = 0;
     }
-    collideCars(cars);
+    { const v = collideCars(cars); if (me.car) bang(v); }
+    quiet -= dt;
     for (const c of cars) if (c === me.car || c.vx || c.vz || c.vy) world.settle(c, dt);
     const o = me.car || me;
-    if (!me.car) world.settle(me, dt);
+    if (!me.car) {
+      world.settle(me, dt);
+      const f = Math.floor(me.phase / Math.PI);
+      if (f !== foot) { foot = f; if (me.amp > 0.15 && !me.vy) { const sp = Math.hypot(me.vx, me.vz); sound?.step(onGrass(me.x, me.z, me.y), sp > 5 ? 1.5 : 1); } }
+    }
+    if (!!o.soaked !== wasWet) { wasWet = !!o.soaked; if (wasWet) sound?.play(me.car ? 'splash' : 'plop', 0.9); }
     if (o.soaked > 1.6) {      // back to the last dry place
       const p = trail[0] || world.freeSpot(o.x, o.z);
       Object.assign(o, { x: p.x, z: p.z, y: p.y ?? world.relief.at(p.x, p.z), yaw: p.yaw ?? o.yaw, vx: 0, vz: 0, vy: 0, soaked: 0 });
@@ -218,8 +233,11 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
         p.down = 4 + Math.random() * 2; p.vx = c.vx * 0.8; p.vz = c.vz * 0.8; p.fall = 0;
         c.vx *= 0.9; c.vz *= 0.9;
         if (c === me.car) navigator.vibrate?.(40);
+        sound?.play('thud', 0.7, { x: p.x, z: p.z });
       }
+      const f0 = Math.floor(p.phase / Math.PI);
       p.phase += dt * (2.5 + (p.speed || 0) * 1.7);
+      if (d < 9 && !me.car && p.down <= 0 && p.speed > 0.3 && Math.floor(p.phase / Math.PI) !== f0) sound?.step(false, 0.45, { x: p.x, z: p.z });
       const sp = p.speed || 0;
       p.amp = (p.amp || 0) + ((p.down > 0 ? 0.12 : sp > 0.15 ? Math.min(0.9, 0.24 + sp * 0.16) : 0) - (p.amp || 0)) * Math.min(1, dt * 8);
       const lying = p.down > 0.8 ? 1 : 0;
@@ -255,18 +273,40 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     camera.lookAt(look.set(me.x, h + (c ? 0.2 : 0.1), me.z));
   }
 
+  // ---- what the street sounds like here: traffic, birds, crickets, the river
+  const air = {};
+  const listen = () => {
+    const t = TIMES[time][1] || sunAt(city.lat, city.lon), dark = t.alt < -3, s = world.street(me.x, me.z, 60, (r) => r.drive);
+    const big = s ? clamp01(s.road.width / 12) * (1 - Math.min(1, Math.hypot(s.x - me.x, s.z - me.z) / 70)) : 0;
+    const green = greens.some((a) => inRing(me.x, me.z, a.ring)) ? 1 : 0;
+    let water = 0;
+    if (wets.length) for (const r of [60, 35, 18, 6]) for (let a = 0; a < 6.2 && water < 1 - r / 75; a += 0.785) if (world.sea.wet(me.x + Math.cos(a) * r, me.z + Math.sin(a) * r)) water = 1 - r / 75;
+    Object.assign(air, { city: (0.18 + big * 0.7) * (dark ? 0.45 : 1), birds: dark ? 0 : 0.35 + green * 0.5 - big * 0.2, night: dark ? 0.75 - big * 0.3 : 0, river: water ** 2, wind: world.deck(me.x, me.z, me.y) === null ? 0.15 : 0.35 });
+  };
+
+  // ---- buttons of sound and radio
+  const muteEl = $('#sound'), radioEl = $('#radio');
+  const showSound = () => { muteEl.classList.toggle('mute', !!sound?.muted); muteEl.setAttribute('aria-pressed', String(!sound?.muted)); muteEl.setAttribute('aria-label', sound?.muted ? 'Включить звук' : 'Без звука'); radioEl.textContent = sound?.station >= 0 ? '♪ ' + STATIONS[sound.station].name : 'Радио'; };
+  if (sound?.ctx) {
+    muteEl.onclick = () => { sound.mute(!sound.muted); if (!sound.muted && me.car) sound.radioOn(me.car); showSound(); };
+    radioEl.onclick = () => { if (!me.car) return; if (sound.muted) sound.mute(false); sound.nextStation(me.car); showSound(); };
+    sound.onTune = (t) => toast(t, 3);
+  } else muteEl.hidden = radioEl.hidden = true;
+  showSound();
+
   // ---- frame
   let last = performance.now(), acc = 0, tick = 0;
-  let lastV = 0;
   function draw(dt = 0) {
     people.begin?.(camera, dt);
     if (me.car) people.hide(0); else people.set(0, me.x, me.y, me.z, me.yaw, me.phase, me.amp);
     peds.forEach((p, i) => (p.alive ? people.set(i + 1, p.x, p.y, p.z, p.yaw, p.phase, p.amp || 0, p.fall || 0) : people.hide(i + 1)));
     people.flush();
-    // flames: full throttle and every shift of speed upwards
+    // flames go with the cracks of the exhaust: shifts at full throttle, foot off the gas at high revs
     const mine = me.car ? cars.indexOf(me.car) : -1, v = me.car ? carSpeed(me.car) : 0;
-    if (mine < 0) carView.fire.visible = false; else if (v > 5 && dt && (v - lastV) / dt > 3.2 && Math.random() < dt * 2.5) carView.burn = 0.3;
-    lastV = v; carView.mine = mine; carView.burn = Math.max(0, carView.burn - dt);
+    const ctl = me.car && input.car();
+    if (mine < 0) carView.fire.visible = false; else if (runMotor(motor, v, ctl.gas, dt) && !me.car.soaked) { carView.burn = 0.3; sound?.pop(); }
+    sound?.update(dt, { x: me.x, z: me.z, yaw: camYaw, car: me.car, motor, skid: me.car ? squeal(me.car, ctl.hand, ctl.gas) : 0, wet: !!U.uWet.value, soaked: !!me.car?.soaked, air });
+    carView.mine = mine; carView.burn = Math.max(0, carView.burn - dt);
     carView.begin(camera); cars.forEach((c, i) => carView.set(i, c, world)); carView.flush();
     light(me.x, me.y, me.z, me.car, dt);
     const near = cars.map((c) => [c === me.car ? 0 : Math.hypot(c.x - me.x, c.z - me.z), c]).sort((a, b) => a[0] - b[0]).slice(0, 6).map((q) => q[1]);
@@ -288,6 +328,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     act.classList.toggle('off', !me.car && !nearestCar());
   }
   setInterval(() => {
+    if (sound) listen();
     const s = world.street(me.x, me.z, 40, (r) => r.name);
     streetEl.textContent = s ? s.road.name : '';
     streetEl.classList.toggle('on', !!s);
@@ -303,7 +344,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   for (let i = 0; i < 3; i++) moveCamera(1);
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
-  setCar(null);
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality };
+  setCar(null); listen();
+  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air };
   return state;
 }

@@ -14,6 +14,7 @@ const LAT = 38.56, LON = 68.78;
 const city = parse(demoArea(LAT, LON), LAT, LON);
 const car = (o) => ({ x: 0, z: 0, yaw: 0, vx: 0, vz: 0, steer: 0, spin: 0, ...o });
 const empty = new World({ buildings: [], roads: [], areas: [], trees: [] });
+import { newMotor, runMotor, squeal, onAir, GEARS } from '../js/motor.js';
 
 test('map answer becomes metres with north up', () => {
   const kx = 111320 * Math.cos(LAT * Math.PI / 180);
@@ -334,4 +335,37 @@ test('a street under a bridge stays open', () => {
   assert.ok(w.deck(360, 120) > 4.3);
   for (let i = 0; i < 60 * 15 && c.z < 180; i++) { stepCar(c, { gas: 1, steer: 0, hand: false }, 1 / 60, w); w.settle(c, 1 / 60); assert.ok(c.y < 0.3); }
   assert.ok(c.z >= 180);
+});
+
+test('revs follow throttle and speed through all gears', () => {
+  const m = newMotor(); let v = 0, cracks = 0, drops = 0, was = 0;
+  for (let i = 0; i < 60 * 3; i++) runMotor(m, 0, 0, 1 / 60);
+  assert.ok(Math.abs(m.rpm - 950) < 20 && m.load < 0.01);
+  for (let i = 0; i < 60 * 14; i++) { v += 9.5 * (1 - v / 40) / 60; cracks += runMotor(m, v, 1, 1 / 60); if (m.gear > was) { was = m.gear; drops++; } assert.ok(m.rpm > 900 && m.rpm < 7600); }
+  assert.equal(drops, GEARS.length - 1); assert.ok(m.load > 0.9 && cracks >= 3);
+  const high = m.rpm; cracks = 0;
+  for (let i = 0; i < 60; i++) cracks += runMotor(m, v, 0, 1 / 60);
+  assert.ok(cracks >= 2 && m.load < 0.05);
+  for (let i = 0; i < 60 * 12; i++) { v *= Math.exp(-0.55 / 60); runMotor(m, v, 0, 1 / 60); }
+  assert.ok(m.gear === 0 && m.rpm < high / 3);
+  for (let i = 0; i < 60; i++) runMotor(m, -5, -1, 1 / 60);
+  assert.ok(m.gear === 0 && m.rpm > 3000);
+});
+
+test('gears do not hunt at a steady speed', () => {
+  for (let v = 1; v < 38; v += 0.5) for (const gas of [0, 0.5, 1]) {
+    const m = newMotor(); let turns = 0, g = 0;
+    for (let i = 0; i < 900; i++) { runMotor(m, v, gas, 1 / 60); if (m.gear !== g) { g = m.gear; if (i > 400) turns++; } }
+    assert.equal(turns, 0, `${v} m/s, gas ${gas}`);
+  }
+});
+
+test('tyres are silent in a calm drive and cry in a slide', () => {
+  assert.equal(squeal({ vx: 0, vz: 12, yaw: 0 }, false, 1), 0);
+  assert.ok(squeal({ vx: 5, vz: 12, yaw: 0 }, false, 1) > 0.6 && squeal({ vx: 0, vz: 12, yaw: 0 }, true, 0) > 0.3);
+});
+
+test('the radio goes on by the clock', () => {
+  const songs = [{ long: 10 }, { long: 20 }];
+  assert.deepEqual(onAir(songs, 65), [0, 5]); assert.deepEqual(onAir(songs, 75), [1, 5]);
 });
