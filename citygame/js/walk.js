@@ -93,7 +93,7 @@ export class Walks {
     }
     let bad = shut || on > 0;
     if (kind !== 'cross' && on && !shut && (on / n) * len < 32) { kind = 'cross'; bad = false; extra += road.cross ? 0 : 50; }      // the way itself goes over a street
-    zebra ||= kind === 'cross' && !!road.cross; const wild = kind === 'cross' && !zebra && !calmStreet(road) && extra >= 50;      // wild: a big street without a zebra, only for those who run away
+    zebra ||= kind === 'cross' && !!road.cross; const wild = kind === 'cross' && !zebra && road.width > 7.5 && !calmStreet(road) && extra >= 50;      // wild: a wide street without a zebra, only for those who run away
     this.links.push({ a, b, len, kind, road, bad, shut, zebra, wild, cost: len * (shut ? 30 : bad ? 8 : 1) + extra + (wild ? 400 : kind === 'cross' && !small(road) ? 10 : 0) });
   }
   file(l) { const C = 24, n = Math.ceil(l.len / C); let last; for (let i = 0; i <= n; i++) { const k = `${Math.floor((l.a.x + ((l.b.x - l.a.x) * i) / (n || 1)) / C)},${Math.floor((l.a.z + ((l.b.z - l.a.z) * i) / (n || 1)) / C)}`; if (k === last) continue; last = k; if (!this.cells.has(k)) this.cells.set(k, new Set()); this.cells.get(k).add(l); } }
