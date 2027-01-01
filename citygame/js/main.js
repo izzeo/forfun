@@ -14,7 +14,10 @@ const $ = (s) => document.querySelector(s);
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
 const remember = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
 const input = new Input(), sound = new Sound();
-let map = null, target = null;
+let map = null, target = null, broken = false;
+// The game itself is fetched at once, together with this page: files of two versions must never meet.
+const engine = import('./game.js'); engine.catch(() => {});
+const session = (k, v) => { try { const old = sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else if (v !== undefined) sessionStorage.setItem(k, v); return old; } catch { return 'off'; } };
 
 { // windows on the title picture
   let s = '';
@@ -73,7 +76,7 @@ async function play(city, extra = {}) {
   await paint();
   sound.load();
   try {
-    const { startGame } = await import('./game.js');
+    const { startGame } = await engine;
     $('#hud').hidden = false;
     const game = startGame(city, input, { ...extra, sound });
     input.attach($('#view'), $('#stick'), $('#stick i'));
@@ -83,12 +86,16 @@ async function play(city, extra = {}) {
     show(null);
     const by = ['© OpenStreetMap', extra.relief && !extra.relief.flat && 'USGS', extra.photo && 'Powered by Esri', extra.sat?.houses && 'TUM', extra.sat?.trees && 'Meta', extra.sat?.shot && 'Copernicus'];
     $('#credit').textContent = by.filter(Boolean).join(' · ');
-    window.__game = game;
+    window.__game = game; session('citygame-retry', null);
     game.toast('Подойдите к машине и сядьте за руль. Машины отмечены на карте красным.', 6);
   } catch (e) {
     console.error(e);
     $('#hud').hidden = true;
-    stage('Не удалось запустить 3D', 'Похоже, браузер не поддерживает WebGL. Попробуйте открыть ссылку в Safari или Chrome.', true);
+    // the first time open the page anew and go on by itself: a fresh page has all files of one version and free memory
+    if (target && !session('citygame-retry')) { session('citygame-retry', JSON.stringify(target)); session('citygame-go', '1'); if (session('citygame-go') === '1') return location.reload(); }
+    session('citygame-retry', null); broken = true;
+    const gl = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } })(), at = /([\w-]+\.js)[^:]*:(\d+)/.exec(e?.stack || '');
+    stage('Игра не запустилась', `${gl ? 'Закройте лишние вкладки и нажмите «Повторить».' : 'Браузер сейчас не даёт 3D (WebGL 2). Закройте лишние вкладки или перезапустите браузер.'}\n\nПричина: ${e?.message || e}${at ? ` (${at[1]}:${at[2]})` : ''}\nВерсия: ${document.lastModified}`, true);
   }
 }
 
@@ -106,7 +113,7 @@ function openMap() {
 $('#here').onclick = locate;
 $('#choose').onclick = $('#other').onclick = openMap;
 $('#back').onclick = () => show('home');
-$('#again').onclick = () => (target ? load(...target) : locate());
+$('#again').onclick = () => (broken ? location.reload() : target ? load(...target) : locate());
 $('#demo').onclick = async () => {
   const at = { lat: 38.56, lon: 68.78 }, garden = grow(at);
   stage('Строю город');
@@ -131,3 +138,4 @@ $('#find').onsubmit = async (e) => {
   } catch { b.textContent = 'Ошибка'; }
   setTimeout(() => { b.disabled = false; b.textContent = 'Найти'; }, 1200);
 };
+if (session('citygame-go', null) === '1') { const at = JSON.parse(session('citygame-retry') || 'null'); if (at) load(...at); }      // after a restart of the page
