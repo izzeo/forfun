@@ -58,3 +58,30 @@ export function buildSigns(spots, scene) {
   scene.add(new THREE.Mesh(geo, m));
   scene.userData.signs = m;
 }
+
+// All plates are one mesh; equal numbers share one cell of the picture.
+export function buildPlates(list, scene) {
+  if (!list.length) return null;
+  const CW = 128, CH = 64, COLS = 8, cells = new Map(list.map((p) => [p.text, 0]));
+  [...cells.keys()].forEach((k, i) => cells.set(k, i));
+  const rows = Math.ceil(cells.size / COLS), c = document.createElement('canvas'), k = Math.min(1, 4096 / (rows * CH));
+  c.width = COLS * CW; c.height = Math.round(rows * CH * k);
+  const g = c.getContext('2d'); g.scale(1, k); g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const [s, i] of cells) {
+    const x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
+    g.fillStyle = '#1d4f9c'; g.fillRect(x, y, CW, CH);
+    g.strokeStyle = '#f4f6fa'; g.lineWidth = 3; g.strokeRect(x + 5, y + 5, CW - 10, CH - 10);
+    g.fillStyle = '#fbfcff'; let size = 46; do g.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; while (g.measureText(s).width > CW - 24 && --size > 14);
+    g.fillText(s, x + CW / 2, y + CH / 2 + 2);
+  }
+  const p = [], n = [], u = [];
+  for (const q of list) {
+    const i = cells.get(q.text), x = (i % COLS) / COLS, y = Math.floor(i / COLS) / rows, e = 1 / 128 / COLS, f = 1 / 64 / rows;
+    const X = [q.x - (q.t[0] * q.w) / 2, q.x + (q.t[0] * q.w) / 2], Z = [q.z - (q.t[1] * q.w) / 2, q.z + (q.t[1] * q.w) / 2], U = [x + e, x + 1 / COLS - e], V = [1 - y - 1 / rows + f, 1 - y - f];
+    for (const [a, b] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) { p.push(X[a], q.y + (b - 0.5) * q.h, Z[a]); n.push(q.n[0], 0, q.n[1]); u.push(U[a], V[b]); }
+  }
+  const geo = new THREE.BufferGeometry(), map = texture(c, true, false); map.anisotropy = 8;
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.06 }));
+  scene.add(mesh); return mesh;
+}

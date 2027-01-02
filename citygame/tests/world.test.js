@@ -539,3 +539,37 @@ test('panel houses belong to the former USSR only', () => {
   for (const p of [[38.56, 68.78], [55.75, 37.6], [41.3, 69.25], [59.4, 24.7], [43.1, 131.9]]) assert.ok(panelLand(...p), String(p));
   for (const p of [[40.75, -73.98], [48.85, 2.35], [41.0, 28.97], [35.7, 51.4], [39.9, 116.4], [25.2, 55.3]]) assert.ok(!panelLand(...p), String(p));
 });
+
+// ---- places and numbers collected by local people
+import { squares, unpack, mergeLocal, numberHouses, samePlace, plates } from '../js/local.js';
+import { projector } from '../js/osm.js';
+import { existsSync } from 'node:fs';
+import { GROUPS } from '../js/places.js';
+test('local data: squares around the player, sane contents, no phones and no homes of named people', () => {
+  const [lat, lon] = [40.2905, 69.6195], dir = new URL('../data/sogd/', import.meta.url), P = projector(lat, lon), names = squares(lat, lon);
+  assert.ok(names.length >= 1 && names.length <= 4);
+  const all = names.filter((n) => existsSync(new URL(n + '.json', dir))).map((n) => unpack(n, JSON.parse(readFileSync(new URL(n + '.json', dir))), P));
+  const places = all.flatMap((a) => a.places), homes = all.flatMap((a) => a.homes);
+  assert.ok(places.length > 50 && homes.length > 200);
+  for (const p of places) { assert.ok(GROUPS[p.group], p.group); assert.ok(Math.abs(p.x) < 4000 && Math.abs(p.z) < 4000); }
+  for (const n of JSON.parse(readFileSync(new URL('index.json', dir)))) for (const p of JSON.parse(readFileSync(new URL(n + '.json', dir))).p) {
+    assert.doesNotMatch(p[2], /@|\d{7,}/); assert.doesNotMatch(p[2], /^Хонаи (Фирдавс|духтур|Болтухон)/); assert.ok(GROUPS[p[0]], p[0]);
+  }
+});
+test('the same place on two maps is one place', () => {
+  const q = { name: 'Саодат', local: 'Саодат', label: 'Аптека', group: 'pharmacy', x: 0, z: 0 }, p = (name, x, group = 'pharmacy', label = 'Аптека') => ({ name, x, z: 0, group, label });
+  assert.ok(samePlace(p('Саодат дорухона', 30), q));
+  assert.ok(!samePlace(p('Саодат дорухона', 200), q));
+  assert.ok(!samePlace(p('Сино дорухона', 5), q));
+  assert.ok(samePlace(p('Масҷид', 10, 'worship', 'Мечеть'), { name: 'Мечеть', local: 'Мечеть', label: 'Мечеть', group: 'worship', x: 0, z: 0 }));
+  const c = { places: [q] };
+  assert.deepEqual(mergeLocal(c, { places: [p('Саодат дорухона', 30), p('Сино дорухона', 5)] }), { added: 1, skipped: 1 });
+});
+test('a house takes the nearest number, and what the map says stays; the plate looks at the street', () => {
+  const house = (id, x, number = '') => ({ id, ring: [[x, -20], [x, -10], [x + 10, -10], [x + 10, -20]], holes: [], height: 6, kind: 'yes', number, street: '' });
+  const c = { buildings: [house(1, 0), house(2, 30, '5'), house(3, 60)], roads: [{ pts: [[-50, 0], [100, 0]], width: 7, drive: true, kind: 'residential', name: 'Ленин' }], areas: [], trees: [], places: [], fences: [], gates: [], crossings: [] };
+  numberHouses(c, [{ number: '3', street: 'Ленин', x: 5, z: -14 }, { number: '3А', street: 'Ленин', x: -6, z: -14 }, { number: '77', street: 'Ленин', x: 35, z: -15 }, { number: '9', street: 'Ленин', x: 65, z: 30 }]);
+  assert.deepEqual(c.buildings.map((b) => b.number), ['3', '5', '']);
+  const l = plates(c, new World(c));
+  assert.equal(l.length, 2); for (const p of l) { assert.ok(p.n[1] > 0.99, JSON.stringify(p.n)); assert.ok(p.z > -10 && p.z < -9.8); assert.ok(p.y > 2); }
+});

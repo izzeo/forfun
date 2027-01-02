@@ -3,6 +3,8 @@ import * as THREE from '../vendor/three.module.min.js';
 import { HALF, inRing, keepLeft } from './osm.js';
 import { Traffic, carries } from './traffic.js';
 import { World, stepCar, carSpeed, collideCars, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
+import { plates } from './local.js';
+import { buildPlates } from './signs.js';
 import { settle, GROUPS } from './places.js';
 import { sunAt, TIMES } from './light.js';
 import { U } from './look.js';
@@ -31,6 +33,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const slopes = new Map(); world.roofs = (b) => { if (!slopes.has(b)) slopes.set(b, facadeType(b) === 'home' ? pitched(b) : null); return slopes.get(b); };
   const fences = raise(city, world);
   buildCity(city, world, scene, { far, photo, sat, trees }); buildFences(fences, scene);
+  const doors = plates(city, world); buildPlates(doors, scene);
   // the real hour of the place, or the one chosen with the button
   let time = 0;
   const showTime = () => hour(TIMES[time][1] || sunAt(city.lat, city.lon));
@@ -171,14 +174,33 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     g.lineWidth = 1.2; g.strokeStyle = '#fff';
     for (const p of places) { g.beginPath(); g.arc(p.x, p.z, 3, 0, 7); g.fillStyle = GROUPS[p.group].color; g.fill(); g.stroke(); }
   }
+  // a tap opens the map wide, with more names; another tap closes it
+  let wide = false; const dot = window.devicePixelRatio > 1.5 ? 2 : 1.5;
+  const sizeMini = () => { const w = mini.clientWidth; if (w) mini.width = mini.height = Math.max(200, Math.round(w * dot)); };
+  mini.addEventListener('click', () => { wide = !wide; mini.classList.toggle('wide', wide); sizeMini(); }); addEventListener('resize', sizeMini); sizeMini();
+  const KINDS = /(^| )(мағоза\S*|қаҳвахона\S*|қахвахона\S*|тарабхона\S*|чойхона\S*|ошхона\S*|дорухона\S*|меҳмонхона\S*|масҷид\S*|бонк|ширкат\S*|толори ҳусн|маҷмааи истиқоматӣ|хӯроки зудтайёр|муассисаи \S+|маркази (?=\S))/gi;      // the colour tells it
+  const nameOf = (p) => { const f = (p.name || p.label).replace(/\s*\([^)]*\)?/g, '').trim() || p.label, s = f.replace(KINDS, ' ').replace(/\s+/g, ' ').trim() || f, n = wide ? 18 : 13; return s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s; };
+  const drawNames = (x, z, yaw, s, k) => {
+    const R = s / 2, size = (wide ? 11.5 : 9) * dot, far = (R / k) * 0.92, c = Math.cos(yaw - Math.PI), q = Math.sin(yaw - Math.PI), taken = [[R - 9 * dot, R - 9 * dot, R + 9 * dot, R + 9 * dot]];
+    mg.setTransform(1, 0, 0, 1, 0, 0); mg.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; mg.textAlign = 'center'; mg.textBaseline = 'middle'; mg.lineJoin = 'round';
+    let left = wide ? 26 : 4;
+    for (const [, p] of places.map((p) => [Math.hypot(p.x - x, p.z - z), p]).filter((a) => a[0] < far).sort((a, b) => a[0] - b[0])) {
+      const dx = (p.x - x) * k, dz = (p.z - z) * k, u = R + dx * c - dz * q, v0 = R + dx * q + dz * c, t = nameOf(p), w = mg.measureText(t).width / 2 + 2, h = size * 0.5;
+      const v = [v0 + size * 0.95, v0 - size * 0.95].find((v) => Math.hypot(Math.abs(u - R) + w, Math.abs(v - R) + h) < R - 3 * dot && !taken.some((b) => u - w < b[2] && u + w > b[0] && v - h < b[3] && v + h > b[1])); if (v === undefined) continue;
+      taken.push([u - w, v - h, u + w, v + h]);
+      mg.strokeStyle = '#fffdf8'; mg.lineWidth = 3 * dot; mg.strokeText(t, u, v); mg.fillStyle = GROUPS[p.group].color; mg.fillText(t, u, v);
+      if (!--left) break;
+    }
+  };
   const drawMini = (x, z, yaw) => {
-    const s = mini.width, k = (s / 2) / 110;
+    const s = mini.width, k = (s / 2) / (wide ? 190 : 110);
     mg.setTransform(1, 0, 0, 1, 0, 0); mg.fillStyle = '#cfcab9'; mg.fillRect(0, 0, s, s);
     mg.translate(s / 2, s / 2); mg.rotate(yaw - Math.PI); mg.scale(k, k); mg.translate(-x, -z);
     mg.drawImage(plan, -HALF, -HALF, HALF * 2, HALF * 2);
     mg.fillStyle = '#d62828';
     for (const c of cars) if (c !== me.car) { mg.beginPath(); mg.arc(c.x, c.z, 3.2, 0, 7); mg.fill(); }
-    mg.setTransform(1, 0, 0, 1, s / 2, s / 2);
+    drawNames(x, z, yaw, s, k);
+    mg.setTransform(dot / 2.2, 0, 0, dot / 2.2, s / 2, s / 2);
     mg.rotate(yaw - (me.car ? me.car.yaw : me.yaw));
     mg.fillStyle = '#ff7a3d'; mg.strokeStyle = '#fff'; mg.lineWidth = 4;
     mg.beginPath(); mg.moveTo(0, -15); mg.lineTo(11, 12); mg.lineTo(0, 6); mg.lineTo(-11, 12); mg.closePath(); mg.stroke(); mg.fill();
@@ -402,8 +424,12 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   setInterval(() => {
     if (sound) listen();
     const s = world.street(me.x, me.z, 40, (r) => r.name);
-    streetEl.textContent = s ? s.road.name : '';
-    streetEl.classList.toggle('on', !!s);
+    // on foot the house one stands at, otherwise the street
+    let door = null, dd = 14;
+    if (!me.car) for (const p of doors) { const q = Math.hypot(p.x - me.x, p.z - me.z); if (q < dd) { dd = q; door = p; } }
+    const where = door ? `${door.street || s?.road.name || 'Дом'}, ${door.text}` : s ? s.road.name : '';
+    if (where) streetEl.textContent = where;
+    streetEl.classList.toggle('on', !!where);
     // the place one stands at
     let by = null, d = me.car ? 20 : 13;
     for (const p of places) { const q = Math.hypot(p.x - me.x, p.z - me.z); if (q < d) { d = q; by = p; } }
@@ -417,6 +443,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null); listen();
-  const state = { me, cars, peds, people, places, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, traffic, fx, wound, boom, town, parkour, fences };
+  const state = { me, cars, peds, people, places, doors, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, traffic, fx, wound, boom, town, parkour, fences };
   return state;
 }

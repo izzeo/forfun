@@ -8,6 +8,8 @@ export const GROUPS = {
   health: { color: '#1f7a6d' }, pharmacy: { color: '#1f8a3f', shop: true }, food: { color: '#a8442a', shop: true }, shop: { color: '#2b4f77', shop: true },
   school: { color: '#2f63a8' }, bank: { color: '#1f5c46', shop: true }, hotel: { color: '#6b3f6f' }, culture: { color: '#7a3b52' }, worship: { color: '#2d6b7a' },
   state: { color: '#37475c' }, office: { color: '#4b5563' }, beauty: { color: '#a63f72', shop: true }, sport: { color: '#b0611a' }, auto: { color: '#3d4a52', shop: true },
+  // these have no board on a wall: a bus stop, a crossroads, a park, what people call a part of the town
+  stop: { color: '#1565c0', free: true }, sight: { color: '#7a5a1e', free: true },
 };
 
 const AMENITY = {
@@ -88,7 +90,7 @@ export function settle(city, world) {
       if (own.length < 40) for (const h of own) h.use ??= p.group;
       b = own[0];
     }
-    b ||= houseAt(p.x, p.z);
+    if (!GROUPS[p.group].free) b ||= houseAt(p.x, p.z);
     const key = `${p.name || p.label}|${b ? b.id : `${Math.round(p.x / 25)},${Math.round(p.z / 25)}`}`.toLowerCase();
     if (Math.abs(p.x) > M || Math.abs(p.z) > M || seen.has(key)) continue;
     seen.add(key);

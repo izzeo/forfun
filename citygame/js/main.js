@@ -4,6 +4,7 @@ import { demoArea } from './demo.js';
 import { loadRelief } from './relief.js';
 import { loadPhoto } from './photo.js';
 import { loadSat, mergeHouses } from './sat.js';
+import { loadLocal, mergeLocal, numberHouses } from './local.js';
 import { ARCGIS_KEY } from './config.js';
 import { Input } from './input.js';
 import { invite } from './crowd.js';
@@ -43,7 +44,7 @@ async function load(lat, lon) {
   let json;
   const guests = invite({ lat, lon }), garden = grow({ lat, lon });
   // heights and photos are extras: without them the game still starts
-  const extras = Promise.all([loadRelief(lat, lon), ARCGIS_KEY ? loadPhoto(lat, lon, ARCGIS_KEY) : null, loadSat(lat, lon)]);
+  const extras = Promise.all([loadRelief(lat, lon), ARCGIS_KEY ? loadPhoto(lat, lon, ARCGIS_KEY) : null, loadSat(lat, lon), loadLocal(lat, lon)]);
   try {
     json = await fetchArea(lat, lon, (i) => { if (i > 1) $('#detail').textContent = 'Сервер карты занят, пробую запасной.'; });
   } catch (e) {
@@ -56,11 +57,12 @@ async function load(lat, lon) {
   }
   remember('citygame-place', [lat, lon]);
   $('#detail').textContent = 'Улицы готовы, загружаю рельеф и данные со спутника.';
-  const [ground, photo, sat] = await extras;
+  const [ground, photo, sat, local] = await extras;
   if (sat.houses) mergeHouses(city, sat.houses);
+  if (local) { mergeLocal(city, local); numberHouses(city, local.homes); }
   $('#detail').textContent = 'Почти готово, встречаю прохожих.';
   const [, trees] = await Promise.race([Promise.all([guests.all, garden]), new Promise((r) => setTimeout(async () => r([0, await Promise.race([garden, null])]), 7000))]);
-  play(city, { ...ground, photo, sat, guests, trees });
+  play(city, { ...ground, photo, sat, guests, trees, local });
 }
 
 async function play(city, extra = {}) {
