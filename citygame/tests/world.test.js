@@ -603,10 +603,10 @@ test('the stele with the crown: its stairs lead up to the podium, its front and 
   const e = walk(0, 30, 0, -1, 500); assert.ok(e[1] > 17 && e[2] < 0.1, `the front: ${e}`);
 });
 import { settleFlats, wallLoggias, split, size } from '../js/flats.js';
-test('long narrow blocks of Khujand become its five-storey houses, others and other towns do not', () => {
+test('long narrow blocks of Khujand become its five- and nine-storey houses, others and other towns do not', () => {
   const town = (lat, lon) => { const b = (id, x, z, l, w, more = {}) => ({ id, ring: [[x, z + w], [x + l, z + w], [x + l, z], [x, z]], holes: [], kind: 'apartments', height: 19, guessed: true, tagged: false, ...more });
-    return { lat, lon, roads: [], areas: [], trees: [], places: [], fences: [], crossings: [], gates: [], buildings: [b(1, 0, 0, 72, 12), b(2, 0, 40, 72, 12, { tagged: true, guessed: false, height: 28 }), b(3, 0, 80, 20, 20), b(4, 0, 120, 60, 12, { kind: 'school' }), b(5, 0, 160, 50, 12, { tagged: true, guessed: false, height: 13.2 })] }; };
-  const c = town(40.2933, 69.5935); assert.equal(settleFlats(c), 2); assert.deepEqual(c.buildings.map((b) => !!b.flats), [true, false, false, false, true]);
+    return { lat, lon, roads: [], areas: [], trees: [], places: [], fences: [], crossings: [], gates: [], buildings: [b(1, 0, 0, 72, 12), b(2, 0, 40, 72, 12, { tagged: true, guessed: false, height: 28 }), b(3, 0, 80, 20, 20), b(4, 0, 120, 60, 12, { kind: 'school' }), b(5, 0, 160, 50, 12, { tagged: true, guessed: false, height: 13.2 }), b(6, 0, 200, 21.2, 10.8)] }; };
+  const c = town(40.2933, 69.5935); assert.equal(settleFlats(c), 4); assert.deepEqual(c.buildings.map((b) => b.flats), [5, 9, 0, 0, 5, 9]); assert.ok(c.buildings[5].height > 27 && c.buildings[1].height === 28);
   assert.ok(Math.abs(c.buildings[0].height - 16.15) < 0.01); assert.equal(c.buildings[4].height, 13.2, 'known storeys stay'); assert.equal(settleFlats(town(38.57, 68.78)), 0);
   const s = size([[0, 0], [60, 0], [60, 12], [12, 12], [12, 60], [0, 60]]); assert.ok(Math.abs(s.W - 12.5) < 1.5, 'the width of a block with a corner');
   const p = split(72); assert.ok(p[0].a === 0 && Math.abs(p.at(-1).b - 1) < 1e-9 && !p[0].out && p[1].out); assert.equal(split(10), null);
