@@ -229,7 +229,7 @@ export function parse(json, lat0, lon0) {
     const ring = cleanRing(outer, true);
     if (!ring || !near(ring)) return;
     city.buildings.push({
-      id, ring, holes: holes.map((h) => cleanRing(h, false)).filter(Boolean), number: (t['addr:housenumber'] || '').trim().slice(0, 8), street: (t['addr:street'] || '').trim(), height: buildingHeight(t, id), guessed: !(num(t.height) > 1.5 || num(t['building:levels']) > 0),
+      id, ring, holes: holes.map((h) => cleanRing(h, false)).filter(Boolean), number: (t['addr:housenumber'] || '').trim().slice(0, 8), street: (t['addr:street'] || '').trim(), height: buildingHeight(t, id), guessed: !(num(t.height) > 1.5 || num(t['building:levels']) > 0), tagged: num(t.height) > 1.5 || num(t['building:levels']) > 0,
       kind: t.building, east, skin: t['building:material'] || t['building:facade:material'] || '', color: /^#[0-9a-f]{6}$/i.test(t['building:colour'] || '') ? t['building:colour'] : null,
     });
   };

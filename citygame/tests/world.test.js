@@ -595,6 +595,23 @@ test('the old town of Khujand: every place is solid where it should be and its s
     assert.ok(Math.abs(f.to(o.x, o.z)[1] - stop) < 0.7, `${name}: stopped at ${f.to(o.x, o.z)}`); assert.ok(o.y > up, `${name}: height ${o.y}`);
   }
 });
+test('the stele with the crown: its stairs lead up to the podium, its front and its legs are solid', () => {
+  const at = LANDMARKS.find((l) => l.name === 'istiqlol'), c = parse({ elements: [] }, at.lat, at.lon); c.lat = at.lat; c.lon = at.lon; claim(c);
+  const w = new World(c); w.roofs = () => []; fenceOff(c, w); const f = c.landmarks.find((l) => l.name === 'istiqlol').plan.axis;
+  const walk = (x, z, dx, dz, n) => { const [a, b] = f.at(x, z), o = { x: a, z: b, y: 0, vx: 0, vz: 0 }, p = f.at(0, 0), q = f.at(dx, dz); for (let i = 0; i < n; i++) { o.x += (q[0] - p[0]) * 0.05; o.z += (q[1] - p[1]) * 0.05; w.push(o, 0.36); w.settle(o, 0.016); } return [...f.to(o.x, o.z), o.y]; };
+  for (const s of [1, -1]) { const e = walk(s * 31, 12.4, -s, 0, 380); assert.ok(Math.abs(e[0]) < 16 && Math.abs(e[2] - 4.5) < 0.1, `up the stairs: ${e}`); }
+  const e = walk(0, 30, 0, -1, 500); assert.ok(e[1] > 17 && e[2] < 0.1, `the front: ${e}`);
+});
+import { settleFlats, wallLoggias, split, size } from '../js/flats.js';
+test('long narrow blocks of Khujand become its five-storey houses, others and other towns do not', () => {
+  const town = (lat, lon) => { const b = (id, x, z, l, w, more = {}) => ({ id, ring: [[x, z + w], [x + l, z + w], [x + l, z], [x, z]], holes: [], kind: 'apartments', height: 19, guessed: true, tagged: false, ...more });
+    return { lat, lon, roads: [], areas: [], trees: [], places: [], fences: [], crossings: [], gates: [], buildings: [b(1, 0, 0, 72, 12), b(2, 0, 40, 72, 12, { tagged: true, guessed: false, height: 28 }), b(3, 0, 80, 20, 20), b(4, 0, 120, 60, 12, { kind: 'school' }), b(5, 0, 160, 50, 12, { tagged: true, guessed: false, height: 13.2 })] }; };
+  const c = town(40.2933, 69.5935); assert.equal(settleFlats(c), 2); assert.deepEqual(c.buildings.map((b) => !!b.flats), [true, false, false, false, true]);
+  assert.ok(Math.abs(c.buildings[0].height - 16.15) < 0.01); assert.equal(c.buildings[4].height, 13.2, 'known storeys stay'); assert.equal(settleFlats(town(38.57, 68.78)), 0);
+  const s = size([[0, 0], [60, 0], [60, 12], [12, 12], [12, 60], [0, 60]]); assert.ok(Math.abs(s.W - 12.5) < 1.5, 'the width of a block with a corner');
+  const p = split(72); assert.ok(p[0].a === 0 && Math.abs(p.at(-1).b - 1) < 1e-9 && !p[0].out && p[1].out); assert.equal(split(10), null);
+  const w = new World(c); wallLoggias(c, w); const o = { x: 72 * (p[1].a + p[1].b) / 2, z: 15, y: 0 }; for (let i = 0; i < 90; i++) { o.z -= 0.05; w.push(o, 0.3); } assert.ok(o.z > 13.1, 'a loggia is solid');
+});
 import { weak } from '../js/crowd.js';
 test('a weak line is noticed', () => {
   const e = (kb, a, b) => ({ transferSize: kb * 1000, startTime: a, responseEnd: b });

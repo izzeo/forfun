@@ -124,7 +124,23 @@ const ARBOB = {
       rise: (X, Z) => { const [x, z] = axis.to(X, Z); return Math.abs(x) < 9 && z > -5 && z < 6 ? 1.4 * clamp((4.6 - z) / 3.4) : 0; } };
   },
 };
-export const LANDMARKS = [PANJSHANBE, FORTRESS, THEATRE, KAMOL, SOMONI, ARBOB];
+// the stele with the crown («Тоҷ», the Istiqlol complex) in the middle of its roundabout
+export const TAJ = { podium: 4.5, front: 17, stair: [19, 29, 10.4, 14.5], legs: [45, 90, 135, 225, 270, 315].map((a) => a * Math.PI / 180), gap: [1, 9, 10, 99],
+  ring: [[14.5, 17], [19, 14.5], [19.6, 10.4], [22, 5], [22, -5], [18, -14], [9, -20], [-9, -20], [-18, -14], [-22, -5], [-22, 5], [-19.6, 10.4], [-19, 14.5], [-14.5, 17]] };
+const STELE = {
+  name: 'istiqlol', lat: 40.30205, lon: 69.61408, load: () => import('./istiqlol.js'),
+  plan(P0) {
+    const { F } = local(P0), axis = F(-1, -2.5, 0.18, 1), put = (r) => r.map((p) => axis.at(...p)), [sx, ex, za, zb] = TAJ.stair;
+    const strip = (a, r0, r1, w) => { const s = Math.sin(a), c = Math.cos(a); return put([[r0, w], [r1, w], [r1, -w], [r0, -w]].map(([r, d]) => [s * r + c * d, c * r - s * d])); };
+    const lamps = [[-13, 27], [13, 27], [-9, 41], [9, 41], [-31, 18], [31, 18], [-30, -14], [30, -14]].map((p) => axis.at(...p));
+    return { axis, lamps, houses: [{ ring: put(TAJ.ring), height: TAJ.podium, kind: 'civic' }, ...TAJ.legs.map((a) => ({ ring: strip(a, 3.7, 16.9, 1.2), height: 37 })), { ring: disc(...axis.at(0, 0), 2.2, 12), height: 50 }],
+      gone: [], bare: [disc(...axis.at(0, 0), 33), put([[-14, 15], [14, 15], [14, 50], [-14, 50]])], paved: [disc(...axis.at(0, 0), 31, 36), put([[-12, 20], [12, 20], [12, 49], [-12, 49]])],
+      posts: lamps, counters: [1, -1].flatMap((s) => [za, zb].map((z) => put([[s * sx, z - 0.1], [s * ex, z - 0.1], [s * ex, z + 0.1], [s * sx, z + 0.1]]))),
+      // a little over the edge, so that uneven ground does not stop anyone at the top step
+      rise: (X, Z) => { const [x, z] = axis.to(X, Z), a = Math.abs(x); return a > 18 && z > za && z < zb ? (TAJ.podium + 0.2) * clamp((ex - a) / (ex - sx - 0.6)) : 0; } };
+  },
+};
+export const LANDMARKS = [PANJSHANBE, FORTRESS, THEATRE, KAMOL, SOMONI, ARBOB, STELE];
 
 // Takes the plots of the places out of the map data and puts their own walls there.
 export function claim(city) {

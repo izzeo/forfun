@@ -6,6 +6,7 @@ import { loadPhoto } from './photo.js';
 import { loadSat, mergeHouses } from './sat.js';
 import { loadLocal, mergeLocal, numberHouses } from './local.js';
 import { claim } from './landmarks.js';
+import { settleFlats } from './flats.js';
 import { ARCGIS_KEY } from './config.js';
 import { Input } from './input.js';
 import { invite } from './crowd.js';
@@ -60,7 +61,7 @@ async function load(lat, lon) {
   $('#detail').textContent = 'Улицы готовы, загружаю рельеф и данные со спутника.';
   const [ground, photo, sat, local] = await extras;
   if (sat.houses) mergeHouses(city, sat.houses);
-  claim(city);
+  claim(city); settleFlats(city);
   if (local) { mergeLocal(city, local); numberHouses(city, local.homes); }
   $('#detail').textContent = 'Почти готово, встречаю прохожих.';
   const [, trees] = await Promise.race([Promise.all([guests.all, garden]), new Promise((r) => setTimeout(async () => r([0, await Promise.race([garden, null])]), 7000))]);

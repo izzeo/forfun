@@ -10,6 +10,7 @@ export const TYPES = {
   panel: { bay: 6.4, colours: [0xd9d2c2, 0xcfc8ba, 0xe2d6bd, 0xc7cbc8, 0xdcc7a6] },
   tower: { bay: 7, colours: [0xf1ece2, 0xe6d3b3, 0xd9b592, 0xe9e4da, 0xc9a07c] },
   civic: { bay: 5, colours: [0xf3ecdc, 0xe9dfc8, 0xefe9e0, 0xdfd3bd] },
+  flats: { bay: 3.2, floor: 3.2, colours: [0xc9c0b0] },      // see flats.js
   shed: { bay: 8, colours: [0xb9bdbd, 0xc9c2b2, 0xa9b2b5, 0xbfae98] },
   // high-rise and city blocks outside the lands of panel houses; floor: metres per storey
   glass: { bay: 6.4, floor: 3.9, colours: [0xa9bcc6, 0xbfc9c9, 0xc8b79d, 0x93a9b3, 0xd3d8d8, 0x8f9a9c] },
@@ -36,6 +37,7 @@ function skyline(b) {
 }
 
 export function facadeType(b) {
+  if (b.flats) return 'flats';
   const high = skyline(b); if (high) return high;
   const h = b.height, s = Math.abs(area(b.ring)), k = (!(b.use === 'hotel' && s < 260) && USE[b.use]) || b.kind || 'yes';
   if (/^(garage|garages|shed|industrial|warehouse|hangar|service|carport|greenhouse|barn|kiosk|hut)$/.test(k) || h < 2.95) return 'shed';
@@ -52,7 +54,7 @@ export function facadeType(b) {
 // shader what each spot is: red - glass, green - light at night, blue - its tint.
 const B = 256;
 
-class Painter {
+export class Painter {
   constructor(rows, k) {
     this.k = k;
     this.a = document.createElement('canvas'); this.i = document.createElement('canvas');

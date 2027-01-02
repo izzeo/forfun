@@ -183,9 +183,9 @@ const SKYFN = `
 // Adds a surface or a reflection to an ordinary material.
 //   detail: name of the surface, size: metres per picture
 //   gloss: 'wet' | 'water' | 'glass' | 'leaf' (glass reads the mask texture `info`)
-export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, info = null, mark = false, bump = 0, cabin = false, yard = null, shore = false } = {}) {
+export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, info = null, mark = false, bump = 0, cabin = false, yard = null, shore = false, coat = false } = {}) {
   const leaf = gloss === 'leaf', map = detail && { value: surfaces()[detail] }, cloudy = { value: surfaces().cloudy };
-  m.customProgramCacheKey = () => `look-${!!detail}-${gloss}-${mark}-${bump}-${cabin}-${!!yard}-${shore}`;
+  m.customProgramCacheKey = () => `look-${!!detail}-${gloss}-${mark}-${bump}-${cabin}-${!!yard}-${shore}-${coat}`;
   const mine = { uSize: { value: size }, uStrength: { value: strength }, uBump: { value: bump }, uCloudy: cloudy };
   if (map) mine.uDetail = map;
   if (leaf) mine.uSprig = { value: sprig() };
@@ -221,6 +221,8 @@ export function dress(m, { detail = null, size = 4, strength = 1, gloss = null, 
         float w1 = texture2D(uCloudy, vWP.xz / 27.0, 2.0).g * 0.68 + texture2D(uCloudy, vWP.zx / 7.3, 3.0).g * 0.32 + (0.5 - d) * 0.05;      // whole puddles, no drops
         damp = smoothstep(0.34, 0.47, w1) * uWet${yard ? ' * paved * 0.4' : ''}; pud = smoothstep(${yard ? '0.6, 0.63' : '0.565, 0.61'}, w1) * uWet${yard ? ' * paved' : ''}; rough = mix(mix(0.85, 0.2, damp), 0.02, pud);
         diffuseColor.rgb *= 1.0 - 0.38 * damp - 0.22 * pud;` : ''} }`);
+    // paint only where the picture says so: frames, sills and bared whitewash keep their own colour
+    if (coat) f = f.replace('#include <color_fragment>', '{ vec3 q = texture2D(uInfo, vInfo).rgb; diffuseColor.rgb *= mix(vec3(0.94), vColor, smoothstep(0.25, 0.75, q.b) * (1.0 - smoothstep(0.1, 0.4, max(q.r, q.g)))); }');
     // grains and cracks catch the light
     if (detail && bump && gloss !== 'leaf') f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       if (abs(normalize(vWN).y) < 0.5) { vec2 w = normalize(vWN.xz + 1e-5); normal = normalize(normal + mat3(viewMatrix) * (vec3(w.y, 0.0, -w.x) * (dTex.r - 0.5) + vec3(0.0, dTex.g - 0.5, 0.0)) * 2.0 * uBump); }

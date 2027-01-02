@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { HALF, MARGIN, inRing, area } from './osm.js';
 import { GRID, REACH } from './relief.js';
 import { TYPES, facadeType, facadeMaterials, pitched, TINT } from './facade.js';
+import { flatsMaterial, flatsWalls, OUT } from './flats.js';
 import { GROUPS } from './places.js';
 import { buildSigns, ASPECT } from './signs.js';
 import { SHOT, roofColour } from './sat.js';
@@ -99,7 +100,7 @@ function buildHouses(city, world, scene, photo, shot) {
     if (!chunks.has(k)) chunks.set(k, {});
     const chunk = chunks.get(k), wall = (chunk[type] ??= bag()), roof = (chunk.roof ??= bag()), plain = (chunk.plain ??= bag());
     const seed = Math.abs((b.id * 2654435761) | 0);
-    const wc = C(b.color || TINT[b.use] || colours[seed % colours.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
+    const wc = C(b.flats ? 0xc9c0b0 : b.color || TINT[b.use] || colours[seed % colours.length]).lerp(C(0xe9e2d4), b.color ? 0.45 : 0), rc = C(ROOFS[(seed >> 5) % ROOFS.length]);
     const seen = shot && roofColour(shot, b);
     if (seen) {      // 10 m pixels mix the roof with its yard, so the hue is brought out again
       const m = (seen[0] + seen[1] + seen[2]) / 3, [r, g, bl] = seen.map((v, k) => Math.max(0, Math.min(1, ((v + (v - m - cast[k]) * 1.8) * 0.9) / 255)));
@@ -110,6 +111,7 @@ function buildHouses(city, world, scene, photo, shot) {
     // shop windows only where the map knows a shop, a cafe and the like
     const shopHouse = type !== 'shed' && !b.signs && /^(retail|supermarket|kiosk)$/.test(b.kind), low = (chunk[type + '0'] ??= bag()), window0 = (chunk.shop ??= bag());
     if (photo) rc.set(0xffffff);
+    if (b.flats) flatsWalls(b, seed, wall, plain, (x, z) => world.street(x, z, 60, (q) => q.drive)?.d ?? 60, (i, f0, f1) => { const [ax, az] = b.ring[i], [bx, bz] = b.ring[(i + 1) % b.ring.length], l = Math.hypot(bx - ax, bz - az); return (b.signs || []).some((s) => s.sign.i === i && GROUPS[s.group].shop && s.sign.at + s.sign.w * 0.3 > f0 * l && s.sign.at - s.sign.w * 0.3 < f1 * l); }, window0);
     for (const r of [b.ring, ...b.holes]) for (let i = 0; i < r.length; i++) {
       const [ax, az] = r[i], [bx, bz] = r[(i + 1) % r.length], l = Math.hypot(bx - ax, bz - az);
       if (l < 0.01) continue;
@@ -126,7 +128,8 @@ function buildHouses(city, world, scene, photo, shot) {
       };
       const base = b.ground, first = base + H / floors, blank = [0.02, 0.03];
       quad(plain, L, base + 0.35, 0, 0, 0, 0, 0.42, 0.55);                                    // the footing
-      if (!u || holy) { quad(plain, base + 0.35, Y, 0, 0, 0, 0, 0.8, 1); if (holy) faithWalls(plain, [ax, az], [bx, bz], [nx, nz], l, base, Y, wc, r === b.ring && i === (b.signs?.[0]?.sign.i ?? 0)); }
+      if (b.flats);
+      else if (!u || holy) { quad(plain, base + 0.35, Y, 0, 0, 0, 0, 0.8, 1); if (holy) faithWalls(plain, [ax, az], [bx, bz], [nx, nz], l, base, Y, wc, r === b.ring && i === (b.signs?.[0]?.sign.i ?? 0)); }
       else {
         const v = 0.35 / (H / floors);
         const step = l / u, glass = (k) => shopHouse || signs.some((s) => GROUPS[s.group].shop && s.sign.at + s.sign.w * 0.3 > k * step && s.sign.at - s.sign.w * 0.3 < (k + 1) * step);
@@ -139,14 +142,14 @@ function buildHouses(city, world, scene, photo, shot) {
         if (floors > 1) quad(wall, first, Y, su / 4, (su + u) / 4, sv / 4, (sv + floors - 1) / 4, 0.94, 1);
       }
       for (const s of signs.filter((q) => !q.sign.mute)) {                                                                // the sign: a board a little off the wall
-        const { at, w } = s.sign, h = w / ASPECT, tx = (bx - ax) / l, tz = (bz - az) / l, o = 0.17, P = (k, q) => [ax + tx * k + nx * q, az + tz * k + nz * q];
+        const { at, w } = s.sign, h = w / ASPECT, tx = (bx - ax) / l, tz = (bz - az) / l, o = b.flats ? OUT + 0.17 : 0.17, P = (k, q) => [ax + tx * k + nx * q, az + tz * k + nz * q];
         const y = Math.min(Math.max(base + (H / floors) * 0.86, relief.at(s.x, s.z) + 2.3), Y - h / 2 - 0.05), A = P(at - w / 2, o), D = P(at + w / 2, o), I = P(at - w / 2, 0), J = P(at + w / 2, 0);
         spots.push({ place: s, a: A, b: D, y, h, n: [nx, nz] });
         const side = (a, d, y0, y1, n) => { for (const [q, yy] of [[a, y0], [d, y0], [d, y1], [a, y0], [d, y1], [a, y1]]) { plain.p.push(q[0], yy, q[1]); plain.n.push(...n); plain.u.push(0, 0); plain.c.push(0.05, 0.055, 0.06); } };
         side(I, A, y - h / 2, y + h / 2, [-tx, 0, -tz]); side(D, J, y - h / 2, y + h / 2, [tx, 0, tz]);
         for (const [yy, ny] of [[y + h / 2, 1], [y - h / 2, -1]]) for (const q of [I, A, D, I, D, J]) { plain.p.push(q[0], yy, q[1]); plain.n.push(0, ny, 0); plain.u.push(0, 0); plain.c.push(0.05, 0.055, 0.06); }
       }
-      if (H > 4 && type !== 'home') {                                                         // the cornice
+      if (H > 4 && type !== 'home' && !b.flats) {                                                         // the cornice
         const e = 0.22, ox = nx * e, oz = nz * e, y0 = Y - 0.22, y1 = Y + 0.4, tx = ((bx - ax) / l) * e, tz = ((bz - az) / l) * e;
         const A = [ax + ox - tx, az + oz - tz], D = [bx + ox + tx, bz + oz + tz], I = [ax - ox, az - oz], J = [bx - ox, bz - oz];
         const put = (pts, n, k) => { for (const q of [0, 1, 2, 0, 2, 3]) { plain.p.push(pts[q][0], pts[q][1], pts[q][2]); plain.n.push(...n); plain.c.push(wc.r * k, wc.g * k, wc.b * k); plain.u.push(0, 0); } };
@@ -193,7 +196,7 @@ function buildHouses(city, world, scene, photo, shot) {
     }
   }
   buildSigns(spots.sort((a, b) => Math.hypot(...a.a) - Math.hypot(...b.a)), scene);
-  const mats = facadeMaterials();
+  const mats = facadeMaterials(); if (city.buildings.some((b) => b.flats)) mats.flats = flatsMaterial();
   mats.roof = new THREE.MeshLambertMaterial({ vertexColors: true, map: photo });
   if (!photo) dress(mats.roof, { detail: 'concrete', size: 4.5, strength: 0.8 });
   mats.plain = dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), { detail: 'plaster', size: 3, strength: 0.8, bump: 0.6 });

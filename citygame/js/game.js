@@ -22,6 +22,7 @@ import { Bubbles } from './talk.js';
 import { STATIONS } from './sound.js';
 import { buildCity, buildFences, Cars, makeStage } from './scene.js';
 import { pitched, facadeType } from './facade.js';
+import { wallLoggias } from './flats.js';
 
 const $ = (s) => document.querySelector(s);
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -32,7 +33,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const { renderer, scene, camera, light, watch, hour, quality, shoot } = makeStage($('#view'));
   const places = settle(city, world);
   const slopes = new Map(); world.roofs = (b) => { if (!slopes.has(b)) slopes.set(b, facadeType(b) === 'home' ? pitched(b) : null); return slopes.get(b); };
-  const fences = raise(city, world); fenceOff(city, world);
+  const fences = raise(city, world); fenceOff(city, world); wallLoggias(city, world);
   buildCity(city, world, scene, { far, photo, sat, trees }); buildFences(fences, scene);
   const doors = plates(city, world); buildPlates(doors, scene);
   // the real hour of the place, or the one chosen with the button
