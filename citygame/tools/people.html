@@ -1,0 +1,85 @@
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/","three/":"./node_modules/three/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { MeshoptSimplifier } from './node_modules/meshoptimizer/meshopt_simplifier.js';
+import { avatarFromGltf, loadClipSet } from './node_modules/rocketbox-threejs/dist/index.js';
+import { gait } from './game/js/gait.js';
+await MeshoptSimplifier.ready;
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), sets = {};
+const MAJOR = ['Pelvis','Spine','Spine1','Spine2','Neck','Head',...['L','R'].flatMap(s=>['Clavicle','UpperArm','Forearm','Hand','Thigh','Calf','Foot','Toe0'].map(b=>s+' '+b))];
+const M4 = THREE.Matrix4, V3 = THREE.Vector3;
+window.bake = async (id, lod, male, S, far) => {
+  const g = await loader.loadAsync(`rb/${lod}/${id}.${lod}.glb`);
+  const av = avatarFromGltf(g, { id, lod });
+  const root = av.scene; root.updateMatrixWorld(true);
+  const k = male ? 'male' : 'female'; sets[k] ??= await loadClipSet(`rb/animations/rocketbox-anims-${k}.glb`);
+  const mix = new THREE.AnimationMixer(root), meshes = []; root.traverse(m => m.isSkinnedMesh && meshes.push(m));
+  const bones = meshes[0].skeleton.bones, name = b => b.name.replace(/_/g, ' ').replace('Bip01 ', '').replace(/^Bip01/, '');
+  const major = MAJOR.map(n => { const b = []; root.traverse(o => { if (o.isBone && name(o).replace(/ /g,'') === n.replace(/ /g,'')) b.push(o) }); if (!b[0]) throw Error(id + ' no bone ' + n + ' ' + bones.map(name).join()); return b[0]; });
+  const up = b => { while (b && !major.includes(b)) b = b.parent; return b ? major.indexOf(b) : 0; };
+  const pose = (clip, t) => { mix.stopAllAction(); const a = mix.clipAction(clip); a.play(); a.time = 0; mix.setTime(0); a.time = t; mix.update(0); root.updateMatrixWorld(true); };
+  const clipOf = n => sets[k].clipFor(n, av);
+  pose(clipOf('idle_breathe'), 0);
+  const ref = major.map(b => b.matrixWorld.clone()), inv = ref.map(m => m.clone().invert()), joint = ref.map(m => new V3().setFromMatrixPosition(m));
+  // geometry at the reference pose
+  const P = [], N = [], UV = [], J = [], W = [], idx = [], imgs = {}; let uvOut = 0;
+  const boxes = { body: [0, 0, 1, 2/3], head: [0.5, 0, 0.5, 2/3], opacity: [0, 2/3, 0.5, 1/3] }; boxes.body[2] = 0.5;
+  const nm = new THREE.Matrix3();
+  for (const m of meshes) {
+    const a = m.geometry.attributes, off = P.length / 3, kind = /opacity/.test(m.material.name) ? 'opacity' : /head/.test(m.material.name) ? 'head' : 'body', bx = boxes[kind];
+    if (m.material.map) imgs[kind] = m.material.map.image;
+    const mats = m.skeleton.bones.map((b, i) => new M4().multiplyMatrices(b.matrixWorld, m.skeleton.boneInverses[i]).multiply(m.bindMatrix));
+    const v = new V3(), s = new V3(), q = new V3(), n = new V3();
+    for (let i = 0; i < a.position.count; i++) {
+      s.set(0,0,0); n.set(0,0,0); const w = new Map();
+      for (let c = 0; c < 4; c++) {
+        const ww = a.skinWeight.getComponent(i, c); if (!ww) continue; const bi = a.skinIndex.getComponent(i, c);
+        s.addScaledVector(q.fromBufferAttribute(a.position, i).applyMatrix4(mats[bi]), ww);
+        n.addScaledVector(q.fromBufferAttribute(a.normal, i).applyMatrix3(nm.setFromMatrix4(mats[bi])).normalize(), ww);
+        const M = up(m.skeleton.bones[bi]); w.set(M, (w.get(M) || 0) + ww);
+      }
+      n.normalize(); P.push(s.x, s.y, s.z); N.push(n.x, n.y, n.z);
+      let u = a.uv.getX(i), t = a.uv.getY(i); if (u < -0.01 || u > 1.01 || t < -0.01 || t > 1.01) uvOut++; 
+      u -= Math.floor(u === 1 ? 0 : u); t -= Math.floor(t === 1 ? 0 : t);
+      UV.push(bx[0] + Math.min(0.998, Math.max(0.002, u)) * bx[2], bx[1] + Math.min(0.998, Math.max(0.002, t)) * bx[3]);
+      const l = [...w].sort((x, y) => y[1] - x[1]).slice(0, 4), sum = l.reduce((x, y) => x + y[1], 0); let rest = 255;
+      for (let c = 0; c < 4; c++) { const e = l[c]; J.push(e ? e[0] : 0); const z = c === 3 || !l[c+1] ? rest : Math.round(255 * e[1] / sum); W.push(e ? z : 0); if (e) rest -= z; }
+    }
+    for (let i = 0; i < m.geometry.index.count; i++) idx.push(off + m.geometry.index.getX(i));
+  }
+  const pos = new Float32Array(P), I = new Uint32Array(idx);
+  const simp = (T, err) => { const at = new Float32Array((P.length / 3) * 5); for (let i = 0; i < P.length / 3; i++) { at.set([N[i*3],N[i*3+1],N[i*3+2],UV[i*2],UV[i*2+1]], i * 5); } return MeshoptSimplifier.simplifyWithAttributes(I, pos, 3, at, 5, [0.3,0.3,0.3,0.6,0.6], null, T * 3, err, [])[0]; };
+  const lod1 = MeshoptSimplifier.simplifySloppy ? simp(far, 0.2) : I;
+  // movements: each frame a turn and a shift for every bone, relative to the reference pose
+  const anim = {}; const T = new M4(), q = new THREE.Quaternion(), t = new V3(), s = new V3();
+  const store = (out, m) => { m.decompose(t, q, s); if (q.w < 0) q.set(-q.x,-q.y,-q.z,-q.w); out.push(q.x*32767, q.y*32767, q.z*32767, q.w*32767, t.x*8000, t.y*8000, t.z*8000); };
+  const feet = P.reduce((l, _, i) => { if (i % 3 === 0 && P[i+1] < 0.1) l.push(i); return l; }, []);
+  for (const [n, c, F] of [['idle','idle_breathe',24],['walk','walk',24]]) {
+    const clip = clipOf(c), out = [], pel = major[0]; pose(clip, 0); const a = new V3().setFromMatrixPosition(pel.matrixWorld); pose(clip, clip.duration - 1e-4); const b = new V3().setFromMatrixPosition(pel.matrixWorld);
+    const drift = b.clone().sub(a); drift.y = 0; if (n === 'idle') drift.set(0,0,0);
+    for (let f = 0; f < F; f++) { const k = f / F; pose(clip, clip.duration * k); major.forEach((b, i) => { T.copy(b.matrixWorld); T.elements[12] -= drift.x * k + (n==='walk'? a.x:0); T.elements[14] -= drift.z * k + (n==='walk'? a.z:0); T.multiply(inv[i]); store(out, T); }); }
+    anim[n] = { frames: F, seconds: clip.duration, stride: drift.length(), dir: [drift.x, drift.z], data: out };
+  }
+  { const F = 20, out = [], R = new M4(), A = new M4(), e = new THREE.Euler(), X = Object.fromEntries(MAJOR.map((n, i) => [n, i]));
+    for (let f = 0; f < F; f++) {
+      const g = gait(f / F * Math.PI * 2, 0.8), Q = [];
+      const put = (n, parent, rx = 0, ry = 0, rz = 0) => { const j = joint[X[n]]; Q[X[n]] = (parent ? Q[X[parent]].clone() : new M4()).multiply(A.makeTranslation(j.x, j.y, j.z)).multiply(R.makeRotationFromEuler(e.set(rx, ry, rz))).multiply(A.makeTranslation(-j.x, -j.y, -j.z)); };
+      put('Pelvis', null, 0, -g.twist * 0.6); put('Spine', 'Pelvis', g.lean * 0.5, g.twist * 0.8); put('Spine1', 'Spine', g.lean * 0.3, g.twist * 0.5); put('Spine2', 'Spine1', g.lean * 0.2, g.twist * 0.3); put('Neck', 'Spine2', -g.lean * 0.4, -g.twist * 0.5); put('Head', 'Neck', -g.lean * 0.4, -g.twist * 0.5);
+      for (const [s, a, el] of [['L', g.armL, g.elbowL], ['R', g.armR, g.elbowR]]) { const l = g[s];
+        put(s + ' Clavicle', 'Spine2'); put(s + ' UpperArm', s + ' Clavicle', a, 0, 0); put(s + ' Forearm', s + ' UpperArm', el); put(s + ' Hand', s + ' Forearm');
+        put(s + ' Thigh', 'Pelvis', l.thigh); put(s + ' Calf', s + ' Thigh', l.knee); put(s + ' Foot', s + ' Calf', l.foot); put(s + ' Toe0', s + ' Foot', 0); }
+      let low = 9; for (const i of feet) { const v = new V3(P[i], P[i+1], P[i+2]), b = J[i / 3 * 4]; v.applyMatrix4(Q[b]); low = Math.min(low, v.y); }
+      const fly = 0.07 * Math.max(0, Math.cos(f / F * Math.PI * 4 + 0.6)); for (const m of Q) { m.elements[13] -= Math.min(low, 0.06); store(out, m); }
+    }
+    anim.run = { frames: F, seconds: 0.62, stride: 2.9, data: out }; }
+  // one picture for all
+  const c = document.createElement('canvas'); c.width = S * 2; c.height = S * 1.5; const ctx = c.getContext('2d'); 
+  for (const [k, im] of Object.entries(imgs)) { const b = boxes[k]; ctx.drawImage(im, b[0] * c.width, b[1] * c.height, b[2] * c.width, b[3] * c.height); }
+  const url = c.toDataURL('image/png');
+  const box = new THREE.Box3().setFromArray(P);
+  return { id, P, N, UV, J, W, I: [...I], L: [...lod1], anim, png: url, box: [box.min.toArray(), box.max.toArray()], uvOut };
+};
+window.ready = true;
+</script>

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Мой район</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Прогулка и езда по вашему настоящему району в 3D">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#2f4470">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff7a3d'/%3E%3Cpath d='M16 5l9 21-9-5-9 5z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <canvas id="mini" width="260" height="260" aria-label="Карта вокруг"></canvas>
+  <div id="street" role="status"></div>
+  <button id="menu">Другое место</button>
+  <button id="time" aria-label="Время суток">Сейчас</button>
+  <button id="wet" aria-label="Дорога">Мокро</button>
+  <button id="sound"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z" fill="currentColor"/><path class="waves" d="M15.5 9a4.5 4.5 0 010 6M18 6.5a8 8 0 010 11"/><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+  <button id="radio">Радио</button>
+  <div id="place" role="status"><small></small><b></b></div>
+  <div id="toast" role="status"></div>
+  <div id="hp" aria-hidden="true"><i></i></div>
+  <div id="speedo"><b id="speed">0</b> км/ч</div>
+  <div id="stick"><i></i></div>
+  <button class="pad" id="act">Сесть</button>
+  <button class="pad foot" id="run">Бег</button>
+  <button class="pad foot" id="hit">Удар</button>
+  <button class="pad foot" id="jump">Прыжок</button>
+  <button class="pad ride" id="gas">Газ</button>
+  <button class="pad ride" id="brake">Тормоз</button>
+  <button class="pad ride" id="hand">Занос</button>
+  <p id="hint"></p>
+  <a id="credit" href="credits.html" target="_blank" rel="noopener">© OpenStreetMap</a>
+</div>
+
+<main id="home" class="screen">
+  <picture><source media="(min-aspect-ratio: 1/1)" srcset="img/cover-wide.jpg"><img class="cover" src="img/cover.jpg" alt="" fetchpriority="high"></picture>
+  <section>
+    <h1>Мой <b>район</b></h1>
+    <p>Город вокруг вас строится по настоящей карте. Выйдите на свою улицу, сядьте в машину и поезжайте.</p>
+    <button id="here" class="main">Играть там, где я</button>
+    <button id="choose">Выбрать место на карте</button>
+    <small>Координаты уходят только серверам с данными OpenStreetMap, чтобы загрузить карту. Последнее место запоминается на вашем устройстве.</small>
+  </section>
+</main>
+
+<div id="pick" class="screen" hidden>
+  <div id="map"></div>
+  <div id="cross" aria-hidden="true"></div>
+  <form id="find"><input id="q" type="search" placeholder="Город или адрес" aria-label="Город или адрес" enterkeyhint="search"><button>Найти</button></form>
+  <div class="bar"><button id="back">Назад</button><button id="go" class="main">Играть здесь</button></div>
+</div>
+
+<div id="load" class="screen" hidden>
+  <picture><source media="(min-aspect-ratio: 1/1)" srcset="img/cover-wide.jpg"><img class="cover" src="img/cover.jpg" alt=""></picture>
+  <section><div id="spin"></div><h2 id="stage">Ищу вас на карте</h2><p id="detail"></p>
+  <div id="fix" hidden><button id="again" class="main">Повторить</button><button id="other">Выбрать место на карте</button><button id="demo">Открыть вымышленный район</button></div></section>
+</div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<canvas id=c></canvas>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/":"./node_modules/three/"}}</script>
+<script type="module">
+import * as THREE from 'three'; import { Tree } from './node_modules/@dgreenheck/ez-tree/build/ez-tree.es.js';
+const r=new THREE.WebGLRenderer({canvas:c,antialias:true,preserveDrawingBuffer:true,alpha:true,premultipliedAlpha:false});
+const KIND={
+ oak:{preset:'Oak Medium',seed:31,far:3.0,size:1.6,count:14,ch:{0:8,1:5},tint:0xffffff},
+ ash:{preset:'Ash Medium',seed:12,far:3.0,size:1.9,count:12,ch:{0:9,1:5},tint:0xffffff},
+ poplar:{preset:'Aspen Medium',seed:5,far:2.6,size:1.5,count:9,ch:{0:16,1:4},tint:0x86b04a,slim:1},
+ pine:{preset:'Pine Medium',seed:7,far:2.4,size:1.75,count:13,tint:0xffffff}};
+window.bake=async(name)=>{
+ const K=KIND[name],t=new Tree(); t.loadPreset(K.preset); const o=t.options; window.o0=JSON.stringify(o); o.seed=K.seed;
+ o.branch.levels=Math.min(2,o.branch.levels); if(K.ch)Object.assign(o.branch.children,K.ch); Object.assign(o.branch.sections,{0:8,1:5,2:3}); Object.assign(o.branch.segments,{0:8,1:4,2:3});
+ o.leaves.billboard='single'; o.leaves.count=K.count; o.leaves.size*=K.size; if(K.slim){o.branch.angle[1]=32;o.branch.start[1]=0.16;o.branch.length[1]*=0.75;}
+ if(name==='pine'){o.branch.children[0]=42;o.leaves.start=0.1}
+ t.generate(); await new Promise(z=>setTimeout(z,1500));
+ const [B,L]=t.children.map(m=>m.geometry),box=new THREE.Box3().setFromObject(t),H=box.max.y,k=5.3/H; const lc=new THREE.Box3().setFromBufferAttribute(L.attributes.position),cen=lc.getCenter(new THREE.Vector3());
+ const P=[],N=[],UV=[],CARD=[],near=[],far=[]; const v=new THREE.Vector3(),n=new THREE.Vector3();
+ const bp=B.attributes.position,bu=B.attributes.uv,bn=B.attributes.normal; for(let i=0;i<bp.count;i++){P.push(bp.getX(i)*k,bp.getY(i)*k,bp.getZ(i)*k);N.push(bn.getX(i),bn.getY(i),bn.getZ(i));UV.push(bu.getX(i),bu.getY(i));CARD.push(0)}
+ near.push(...B.index.array); 
+ // distant shape keeps the trunk and thick limbs
+ { const a=B.index.array; for(let i=0;i<a.length;i+=3){ const e=[0,1,2].map(q=>v.fromBufferAttribute(bp,a[i+q]).clone()); const ar=e[1].clone().sub(e[0]).cross(e[2].clone().sub(e[0])).length()/2; e.ar=ar; if(i<8*8*6*1.01||ar>H*H*0.0006)far.push(a[i],a[i+1],a[i+2]) } }
+ const lp=L.attributes.position,lu=L.attributes.uv,quads=lp.count/4; let sd=7;const rnd=()=>(sd=sd*16807%2147483647)/2147483647;
+ const add=(q,s,list)=>{const o=P.length/3,c=new THREE.Vector3();for(let j=0;j<4;j++)c.add(v.fromBufferAttribute(lp,q*4+j));c.divideScalar(4);for(let j=0;j<4;j++){v.fromBufferAttribute(lp,q*4+j).sub(c).multiplyScalar(s).add(c);P.push(v.x*k,v.y*k,v.z*k);n.copy(c).sub(cen);n.y=n.y*.8+lc.max.y*.12;n.normalize().multiplyScalar(.75).add(new THREE.Vector3().copy(v).sub(c).normalize().multiplyScalar(.35)).normalize();N.push(n.x,n.y,n.z);UV.push(lu.getX(q*4+j),lu.getY(q*4+j));CARD.push(1)} list.push(...[0,1,2,0,2,3].map(z=>z)); const ix=L.index.array.slice(q*6,q*6+6); list.splice(-6,6,...[...ix].map(z=>z-q*4+o))};
+ for(let q=0;q<quads;q++)add(q,1,near); const step=Math.ceil(quads/110); for(let q=0;q<quads;q+=step)add(q,K.far*.72,far);
+ // the flat picture for far away
+ const W=Math.max(lc.max.x-lc.min.x,lc.max.z-lc.min.z)*1.06,cx=(lc.min.x+lc.max.x)/2; const s=new THREE.Scene(); s.add(t); s.add(new THREE.HemisphereLight(0xffffff,0x8a8a80,2.6)); const dl=new THREE.DirectionalLight(0xffffff,1.2); dl.position.set(.3,1,.6); s.add(dl);
+ L.attributes.normal&&(()=>{const nn=[];for(let q=0;q<quads;q++)for(let j=0;j<4;j++){n.set(0,0,0);v.fromBufferAttribute(lp,q*4+j).sub(cen).normalize();nn.push(v.x,v.y,v.z)}L.setAttribute('normal',new THREE.Float32BufferAttribute(nn,3))})();
+ const lm=t.children[1].material; const nl=new THREE.MeshLambertMaterial({map:lm.map,alphaTest:.5,side:2,color:K.tint}); const bmOld=t.children[0].material; t.children[0].material=new THREE.MeshLambertMaterial({map:bmOld.map}); t.children[1].material=nl;
+ r.setSize(512,512); r.setClearColor(0,0); const cam=new THREE.OrthographicCamera(cx-W/2,cx+W/2,H*1.01,0,-500,500); r.render(s,cam); const imp=c.toDataURL();
+ const grab=(im,w,h)=>{const q=document.createElement('canvas');q.width=w;q.height=h;q.getContext('2d').drawImage(im,0,0,w,h);return q.toDataURL()};
+ return {name,P,N,UV,CARD,near,far,W:W*k,cx:cx*k,leaf:grab(lm.map.image,512,512),bark:grab(bmOld.map.image,256,512),flip:[lm.map.flipY,bmOld.map.flipY],rep:bmOld.map.repeat.toArray(),imp,quads,o:window.o0,tint:K.tint}
+};window.ready=1;
+</script>
