@@ -588,7 +588,7 @@ test('a handmade place takes its plot, one can walk into the market, and counter
 });
 test('elsewhere no place is claimed', () => { const c = parse(demoArea(LAT, LON), LAT, LON); c.lat = LAT; c.lon = LON; const n = c.buildings.length; assert.equal(claim(c), 0); assert.equal(c.buildings.length, n); });
 test('the old town of Khujand: every place is solid where it should be and its steps can be climbed', () => {
-  for (const [name, axis, from, stop, up] of [['fortress', 'gate', 15, 2.6, 0.5], ['theatre', 'front', 12, -5.6, 1.9], ['kamol', 'axis', 18, 2.8, 1.2], ['somoni', 'axis', 12, 2.3, 0.8]]) {
+  for (const [name, axis, from, stop, up] of [['fortress', 'gate', 15, 2.6, 0.5], ['theatre', 'front', 12, -5.6, 1.9], ['kamol', 'axis', 18, 2.8, 1.2], ['somoni', 'axis', 12, 2.3, 0.8], ['arbob', 'axis', 12, -4.1, 1.3]]) {
     const at = LANDMARKS.find((l) => l.name === name), c = parse({ elements: [] }, at.lat, at.lon); c.lat = at.lat; c.lon = at.lon; claim(c);
     const w = new World(c); fenceOff(c, w); const f = c.landmarks.find((l) => l.name === name).plan[axis], [x, z] = f.at(0, from), o = { x, z, y: 0, vx: 0, vz: 0 }, p = f.at(0, 0), q = f.at(0, -1);
     for (let i = 0; i < 500; i++) { o.x += (q[0] - p[0]) * 0.05; o.z += (q[1] - p[1]) * 0.05; w.push(o, 0.36); w.settle(o, 0.016); }

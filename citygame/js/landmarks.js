@@ -108,7 +108,23 @@ const SOMONI = {
       rise: (X, Z) => { const [x, z] = axis.to(X, Z); return 0.9 * clamp((6.4 - Math.max(Math.abs(x), Math.abs(z))) / 1.8); } };
   },
 };
-export const LANDMARKS = [PANJSHANBE, FORTRESS, THEATRE, KAMOL, SOMONI];
+
+// the palace of Arbob on its hill, with the cascade and the peacock fountain in the park
+const ARBOB = {
+  name: 'arbob', lat: 40.26926, lon: 69.69203, load: () => import('./arbob.js'),
+  plan(P0) {
+    const { F } = local(P0), axis = F(-0.3, -4.15, -0.644, -0.765), put = (r) => r.map((p) => axis.at(...p)), box = (a, b, c, d) => put([[a, b], [c, b], [c, d], [a, d]]), vase = axis.at(-1.5, 148);
+    const lamps = [[-7, 14], [7, 14], [-7, 34], [7, 34], [-7, 56], [7, 56], [-12, 80], [9, 80], [-12, 104], [9, 104], [-12, 124], [9, 124]].map((p) => axis.at(...p)), pools = [96, 104, 112, 120].map((z) => box(-4.5, z - 2.8, 1.5, z + 2.8));
+    return { axis, vase, lamps, pools, houses: [
+      { id: 342876311, ring: put([[-13, -4.5], [13, -4.5], [13, -17.5], [12.5, -65], [15, -65], [15, -78.5], [-16, -78.5], [-16, -65], [-13, -65], [-13, -17.5]]), height: 10.5, kind: 'civic', use: 'culture' },
+      ...[1, -1].flatMap((s) => [{ ring: box(s * 13, -2.7, s * 50.8, -18.5), height: 8.4 }, { ring: box(s * 38.2, -2.7, s * 50.8, 22), height: 8.4 }, { ring: box(s * 34.8, 22, s * 54.6, 33), height: 9 }, { ring: box(s * 8.4, -4.5, s * 13, 0), height: 10 }]),
+      ...pools.map((ring) => ({ ring, height: 0.55 })), { ring: disc(...vase, 6.4, 20), height: 1.5 }],
+      gone: [342876311], lawn: [box(5.5, 7, 37, 74), box(-37, 7, -5.5, 74)], bare: [box(-38, -3, 38, 76), box(-32, 72, 32, 82), box(-11, 76, 8, 128), disc(...vase, 15)], paved: [box(-5.5, 0, 5.5, 78), box(-30, 74, 30, 80), box(-11, 78, 8, 130), disc(...vase, 21, 32), box(-34, 2, 34, 7)],
+      posts: [-8, -4.8, -1.6, 1.6, 4.8, 8].map((x) => axis.at(x, -0.8)),
+      rise: (X, Z) => { const [x, z] = axis.to(X, Z); return Math.abs(x) < 9 && z > -5 && z < 6 ? 1.4 * clamp((4.6 - z) / 3.4) : 0; } };
+  },
+};
+export const LANDMARKS = [PANJSHANBE, FORTRESS, THEATRE, KAMOL, SOMONI, ARBOB];
 
 // Takes the plots of the places out of the map data and puts their own walls there.
 export function claim(city) {
@@ -119,6 +135,7 @@ export function claim(city) {
     const plan = m.plan(at), mid = (r) => [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length];
     city.buildings = city.buildings.filter((b) => !plan.gone.includes(b.id) && !(b.found && plan.bare.some((r) => inRing(...mid(b.ring), r) || b.ring.some((p) => inRing(...p, r)))));
     plan.houses.forEach((h, i) => city.buildings.push({ id: 9e9 + city.landmarks.length * 100 + i, holes: [], kind: 'yes', color: null, skin: '', number: '', street: '', ...h, ring: cleanRing(h.ring, true), made: true }));
+    for (const r of plan.lawn || []) city.areas.push({ kind: 'grass', ring: cleanRing(r, true) });
     for (const r of plan.paved) city.areas.push({ kind: 'paved', ring: cleanRing(r, true) });
     city.fences = (city.fences || []).filter((f) => !plan.gone.includes(f.id));
     const clear = plan.hall ? [plan.hall] : plan.bare; city.trees = city.trees.filter(([x, z]) => !clear.some((r) => inRing(x, z, r))); city.bare.push(...clear);

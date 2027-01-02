@@ -5,12 +5,12 @@ import { dress, texture, U } from './look.js';
 import { Kit, round, keel, band } from './kit.js';
 
 const SAND = 0xcbab89, SAND2 = 0xb99a7a, STONE = 0xc79f8c, GREY = 0xb5a897, GREY2 = 0x9c9082, CREAM = 0xe6d6ab, TILE = 0x6cab9b, GOLD = 0xe3ab33, BRONZE = 0x8c7443, DARKB = 0x2b2a28, DARK = 0x1b1e20, GRANITE = 0xae7867, WOOD = 0x8a5527;
-const paint = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = texture(c); t.anisotropy = 8; return t; };
-const flower = (g, x, y, r, n, petal, heart) => { for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; g.fillStyle = petal; g.beginPath(); g.ellipse(x + Math.cos(a) * r * 0.58, y + Math.sin(a) * r * 0.58, r * 0.42, r * 0.2, a, 0, 7); g.fill(); } g.fillStyle = heart; g.beginPath(); g.arc(x, y, r * 0.24, 0, 7); g.fill(); };
+export const paint = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = texture(c); t.anisotropy = 8; return t; };
+export const flower = (g, x, y, r, n, petal, heart) => { for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; g.fillStyle = petal; g.beginPath(); g.ellipse(x + Math.cos(a) * r * 0.58, y + Math.sin(a) * r * 0.58, r * 0.42, r * 0.2, a, 0, 7); g.fill(); } g.fillStyle = heart; g.beginPath(); g.arc(x, y, r * 0.24, 0, 7); g.fill(); };
 const uvs = (g, x, y) => { const q = g.attributes.uv; for (let i = 0; i < q.count; i++) q.setXY(i, q.getX(i) * x, q.getY(i) * y); return g; };
 
 let mats = null;
-function materials() {
+export function materials() {
   if (mats) return mats;
   const D = THREE.DoubleSide, lit = (map, more = {}) => new THREE.MeshLambertMaterial({ map, vertexColors: true, ...more }), plain = (detail, size, strength, bump) => dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: D }), { detail, size, strength, bump });
   const words = paint(512, 512, (g, w) => {
@@ -93,7 +93,7 @@ function fortress(k, p, H, fine, spots) {
   { const at = p.wall.reduce((s, q) => [s[0] + q[0] / p.wall.length, s[1] + q[1] / p.wall.length], [0, 0]); k.own(null, Math.min(...p.wall.map((q) => H(...q)))); rampart(k, p.wall, 5.6, fine); spots(at); }
   { k.own(null, Math.min(...p.old.map((q) => H(...q)))); rampart(k, p.old, 6.2, fine, 1.8); spots(p.old[0]); }
 }
-const wave = (w, h) => { const g = new THREE.PlaneGeometry(w, h, 10, 1), q = g.attributes.position; for (let i = 0; i < q.count; i++) q.setZ(i, Math.sin(q.getX(i) * 3) * 0.12 * (q.getX(i) / w + 0.5)); g.computeVertexNormals(); return g; };
+export const wave = (w, h) => { const g = new THREE.PlaneGeometry(w, h, 10, 1), q = g.attributes.position; for (let i = 0; i < q.count; i++) q.setZ(i, Math.sin(q.getX(i) * 3) * 0.12 * (q.getX(i) / w + 0.5)); g.computeVertexNormals(); return g; };
 
 // ---- the theatre: six columns, and dancers carved above them
 function theatre(k, p, H, fine, spots) {
@@ -185,9 +185,10 @@ function somoni(k, p, H, fine, spots) {
 }
 
 const MAKE = { fortress, theatre, kamol, somoni };
-export function build(place, world, scene) {
+export const build = (place, world, scene) => stage(place, world, scene, MAKE[place.name]);
+export function stage(place, world, scene, draw) {
   const m = materials(), plan = place.plan, H = (x, z) => world.relief.at(x, z), group = new THREE.Group(), spots = [];
-  const shape = (fine) => { const k = new Kit(m), g = new THREE.Group(); MAKE[place.name](k, plan, H, fine, (at) => { if (!fine) spots.push(at); g.add(k.meshes()); });
+  const shape = (fine) => { const k = new Kit(m), g = new THREE.Group(); draw(k, plan, H, fine, (at) => { if (!fine) spots.push(at); g.add(k.meshes()); });
     g.traverse((o) => { if (o.material === m.spray) { o.castShadow = o.receiveShadow = false; o.onBeforeRender = () => { const t = m.spray.map; t.offset.y = -(U.uTime.value * 0.9) % 1; }; } }); return g; };
   m.spray.map.wrapS = m.spray.map.wrapT = THREE.RepeatWrapping;
   const far = shape(false); group.add(far); scene.add(group); let near = null;
