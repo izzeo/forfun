@@ -287,7 +287,7 @@ export function parse(json, lat0, lon0) {
       }
       continue;
     }
-    if (Object.hasOwn(BARRIER, t.barrier || '')) { const h = Math.min(6, Math.max(0.5, num(t.height) || BARRIER[t.barrier])); for (const part of clipLine(pts, HALF)) city.fences.push({ pts: part, kind: t.barrier, height: h }); if (!areaKind(t)) continue; }
+    if (Object.hasOwn(BARRIER, t.barrier || '')) { const h = Math.min(6, Math.max(0.5, num(t.height) || BARRIER[t.barrier])); for (const part of clipLine(pts, HALF)) city.fences.push({ id: e.id, pts: part, kind: t.barrier, height: h }); if (!areaKind(t)) continue; }
     const kind = areaKind(t);
     if (kind && same(pts[0], pts[pts.length - 1])) {
       const r = cleanRing(pts, true), c = r && clipRing(r, kind === 'water' ? WIDE : M);

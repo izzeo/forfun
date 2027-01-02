@@ -424,11 +424,11 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   }
   // real places arrive after the game has begun, when one is near
   const sights = (city.landmarks || []).map((l) => ({ l, made: null, busy: false }));
-  const visit = () => sights.forEach((s) => {
-    if (s.made) { town.stands = s.made.update(me.x, me.z) ? s.l.plan.stands : null; return; }
+  const visit = () => { town.stands = null; sights.forEach((s) => {
+    if (s.made) { if (s.made.update(me.x, me.z)) town.stands = s.l.plan.stands; return; }
     if (s.busy || Math.hypot(s.l.at[0] - me.x, s.l.at[1] - me.z) > 700) return;
     s.busy = true; s.l.load().then((m) => { s.made = m.build(s.l, world, scene); visit(); }).catch((e) => { console.error('landmark:', e); setTimeout(() => { s.busy = false; }, 8000); });
-  }); visit();
+  }); }; visit();
   setInterval(() => {
     visit(); if (sound) listen();
     const s = world.street(me.x, me.z, 40, (r) => r.name);

@@ -54,12 +54,61 @@ const PANJSHANBE = {
     const look = (x, z, dx, dz, seller) => { const a = market.at(x, z), b = market.at(x + dx, z + dz); return [...a, Math.atan2(b[0] - a[0], b[1] - a[1]), seller]; };
     const stands = STALLS.flatMap(([x, z, w, d], i) => Math.abs(x) > 20 ? [look(x - Math.sign(x) * 1.5, z + 1, Math.sign(x), 0, 0)] : [look(x - 1, z - d / 2 - 0.55, 0, 1, 1), ...(i % 2 ? [look(x + 1.2, z - d / 2 - 0.55, 0, 1, 1)] : []), look(x + (i % 3 ? 1 : -1) * (w / 2 + 0.6), z + (i % 5) - 2, i % 3 ? -1 : 1, 0, 0)]);
     return { market, tomb, stands, mosque, school, prayer, minarets, fountain, pool, houses, square, court, hall, mast, mulberry: shift([[-41.1, 10.1]])[0],
-      gone: [244834947, 288805595, 288806206], bare: [square, court, put(market, marketRing()), hall],
+      gone: [244834947, 288805595, 288806206], bare: [square, court, put(market, marketRing()), hall], paved: [court, square],
       counters: [...STALLS.map(([x, z, w, d]) => [[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x + w / 2, z + d / 2], [x - w / 2, z + d / 2]]), ...KIOSKS.map(([x, z]) => [[x - 1.6, z - 1.1], [x + 1.6, z - 1.1], [x + 1.6, z + 1.1], [x - 1.6, z + 1.1]])].map((r) => put(market, r)),
       posts: [...MARKET.rows.flatMap((x) => [x, -x]).flatMap((x) => Array.from({ length: 23 }, (_, i) => [x, -18 - i * MARKET.step])), [4.9, 6], [-4.9, 6]].map((p) => market.at(...p)) };
   },
 };
-export const LANDMARKS = [PANJSHANBE];
+
+// ---- the old town: the fortress with the museum, the theatre, the poet's mausoleum; and Somoni across the river
+const local = (P0) => ({ shift: (r) => r.map(([x, z]) => [x + P0[0], z + P0[1]]), F: (x, z, a, b) => frame(x + P0[0], z + P0[1], a, b) });
+const disc = (x, z, r, n = 20) => Array.from({ length: n }, (_, i) => [x + Math.cos(i / n * Math.PI * 2) * r, z + Math.sin(i / n * Math.PI * 2) * r]);
+const clamp = (v) => Math.max(0, Math.min(1, v));
+const FORTRESS = {
+  name: 'fortress', lat: 40.2853, lon: 69.6178, load: () => import('./khujand.js'),
+  plan(P0) {
+    const { shift, F } = local(P0), gate = F(41.6, 17.15, 0.885, 0.466), put = (r) => r.map((p) => gate.at(...p));
+    const towers = [[...gate.at(-10.1, 0), 4.7, 12.4], [...gate.at(10.1, 0), 4.7, 12.4], [...shift([[29.3, -42.7]])[0], 4.1, 10]];
+    const keep = shift([[12.7, 14.7], [16, 26.7], [41.7, 19], [44.3, 14.8], [36.5, -11.3], [24.4, -7.6], [27.5, 3.5], [23.3, 11.2]]);
+    const wall = shift([[-8.7, -109.5], [-4.5, -110.8], [-2.6, -104.5], [15.2, -45.1], [23.4, -47.6], [34.4, -10.7], [28.8, -9], [19.4, -40.3], [12.7, -38.3]]);
+    const old = shift([[-22.1, -36.2], [-17, -37.7], [-18.2, -41.9], [-7.1, -45.1], [-5.6, -40.1], [-0.4, -41.6], [7.1, -15.5], [10.6, -16.4], [18.2, 10.1], [14, 11.4], [21.3, 37.1], [17.8, 38.1], [19, 42.5], [7, 46], [5.7, 41.5], [2.3, 42.5], [-5.1, 16.6], [-11.5, 18.4], [-18.7, -6.7], [-14, -8.1]].map(([x, z]) => [x - 134.1, z - 48.9]));
+    const court = shift([[10, 29], [42, 17], [42, -12], [56, -18], [58, 12], [67, 33], [57, 43], [46, 50], [14, 41]]);
+    return { gate, towers, keep, wall, old, court, lamps: [[-7, 9], [7, 9], [-16, 9], [16, 9]].map((p) => gate.at(...p)),
+      houses: [{ id: 384966989, ring: keep, height: 7.8, kind: 'civic', use: 'museum' }, { ring: put([[-9, 1.2], [9, 1.2], [9, -3], [-9, -3]]), height: 8.2 }, { ring: put([[-4.3, 2.6], [4.3, 2.6], [3.4, 0], [-3.4, 0]]), height: 9.2 },
+        ...towers.map(([x, z, r, h]) => ({ ring: disc(x, z, r - 0.5, 14), height: h })), { ring: wall, height: 5.6 }, { id: 1376079325, ring: old, height: 6.2 }],
+      gone: [384966989, 384966990, 384966991, 1376079325, 384966992, 384966995], bare: [court], paved: [court],
+      rise: (X, Z) => { const [x, z] = gate.to(X, Z); return 1.05 * Math.min(clamp((7.6 - z) / 2.4), clamp((8.6 - Math.abs(x)) / 1.6)) * (z > -4 ? 1 : 0); } };
+  },
+};
+const THEATRE = {
+  name: 'theatre', lat: 40.28368, lon: 69.61927, load: () => import('./khujand.js'),
+  plan(P0) {
+    const { shift, F } = local(P0), front = F(-2.75, -38.5, -0.08, -0.997), put = (r) => r.map((p) => front.at(...p)), [fx, fz] = shift([[-13.4, -113.9]])[0];
+    const body = put([[-15, -2.4], [-10.4, -2.4], [-10.4, -5.6], [10.4, -5.6], [10.4, -2.4], [15, -2.4], [15, -76.6], [-15, -76.6]]), stairs = put([[-15, -3], [15, -3], [15, 7], [-15, 7]]);
+    return { front, body, fountain: [fx, fz], houses: [{ id: 77766215, ring: body, height: 13.4, kind: 'civic', use: 'culture' }, { ring: disc(fx, fz, 8.1, 20), height: 0.95 }, { ring: disc(fx, fz, 3.7, 14), height: 2.2 }],
+      gone: [77766215], bare: [stairs, disc(fx, fz, 11.5)], paved: [put([[-16, -2], [16, -2], [16, 9], [-16, 9]]), disc(fx, fz, 12.6, 28)],
+      posts: [[-7.1, -1], [-4.3, -1], [-1.45, -1], [1.45, -1], [4.3, -1], [7.1, -1], [-10, -1], [10, -1]].map((p) => front.at(...p)),
+      rise: (X, Z) => { const [x, z] = front.to(X, Z); return Math.abs(x) < 10.6 && z > -6 ? 2 * clamp((5.4 - z) / 4.6) : 0; } };
+  },
+};
+const KAMOL = {
+  name: 'kamol', lat: 40.28762, lon: 69.61372, load: () => import('./khujand.js'),
+  plan(P0) {
+    const { shift, F } = local(P0), yard = shift([[-5.8, -10.6], [3.3, -11.8], [10.6, -6.2], [11.8, 2.9], [6.2, 10.2], [-2.9, 11.3], [-10.2, 5.8], [-11.4, -3.3]]), axis = F(0.1, -0.3, 0.13, 0.99), [cx, cz] = [axis.ox, axis.oz];
+    return { axis, yard, houses: [{ ring: octagon(cx, cz, 3.1, Math.PI / 8 - 0.13), height: 7.4, use: 'worship' }], gone: [1376080044], bare: [disc(cx, cz, 14)], paved: [disc(cx, cz, 13.2, 24)],
+      posts: Array.from({ length: 8 }, (_, i) => { const a = (i + 0.5) * Math.PI / 4; return axis.at(Math.sin(a) * 7.5, Math.cos(a) * 7.5); }),
+      rise: (X, Z) => 1.5 * clamp((11.9 - Math.hypot(X - cx, Z - cz)) / 2.9) };
+  },
+};
+const SOMONI = {
+  name: 'somoni', lat: 40.29535, lon: 69.61568, load: () => import('./khujand.js'),
+  plan(P0) {
+    const { F } = local(P0), axis = F(0, 0, 0.49, 0.87), sq = (r) => [[-r, -r], [r, -r], [r, r], [-r, r]].map((p) => axis.at(...p));
+    return { axis, houses: [{ ring: sq(2.3), height: 12.6 }], gone: [], bare: [disc(...axis.at(0, 0), 15)], paved: [disc(...axis.at(0, 0), 13, 28)],
+      rise: (X, Z) => { const [x, z] = axis.to(X, Z); return 0.9 * clamp((6.4 - Math.max(Math.abs(x), Math.abs(z))) / 1.8); } };
+  },
+};
+export const LANDMARKS = [PANJSHANBE, FORTRESS, THEATRE, KAMOL, SOMONI];
 
 // Takes the plots of the places out of the map data and puts their own walls there.
 export function claim(city) {
@@ -69,10 +118,11 @@ export function claim(city) {
     if (Math.abs(at[0]) > HALF + 120 || Math.abs(at[1]) > HALF + 120) continue;
     const plan = m.plan(at), mid = (r) => [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length];
     city.buildings = city.buildings.filter((b) => !plan.gone.includes(b.id) && !(b.found && plan.bare.some((r) => inRing(...mid(b.ring), r) || b.ring.some((p) => inRing(...p, r)))));
-    plan.houses.forEach((h, i) => city.buildings.push({ id: 9e9 + i, holes: [], kind: 'yes', color: null, skin: '', number: '', street: '', ...h, ring: cleanRing(h.ring, true), made: true }));
-    city.areas.push({ kind: 'paved', ring: cleanRing(plan.court, true) }, { kind: 'paved', ring: cleanRing(plan.square, true) });
-    city.trees = city.trees.filter(([x, z]) => !inRing(x, z, plan.hall)); city.bare.push(plan.hall);
-    (city.giants ||= []).push([...plan.mulberry, 13]);
+    plan.houses.forEach((h, i) => city.buildings.push({ id: 9e9 + city.landmarks.length * 100 + i, holes: [], kind: 'yes', color: null, skin: '', number: '', street: '', ...h, ring: cleanRing(h.ring, true), made: true }));
+    for (const r of plan.paved) city.areas.push({ kind: 'paved', ring: cleanRing(r, true) });
+    city.fences = (city.fences || []).filter((f) => !plan.gone.includes(f.id));
+    const clear = plan.hall ? [plan.hall] : plan.bare; city.trees = city.trees.filter(([x, z]) => !clear.some((r) => inRing(x, z, r))); city.bare.push(...clear);
+    if (plan.mulberry) (city.giants ||= []).push([...plan.mulberry, 13]);
     city.landmarks.push({ ...m, at, plan });
   }
   return city.landmarks.length;
@@ -80,8 +130,9 @@ export function claim(city) {
 // counters and columns one cannot walk through
 export function fenceOff(city, world) {
   for (const { plan } of city.landmarks || []) {
-    for (const r of plan.counters) r.forEach((p, i) => { const q = r[(i + 1) % r.length]; world.walls.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], rail: true, lo: -1e9, h: world.relief.at(...p) + 1.05 }); });
-    for (const [x, z] of plan.posts) world.post(x, z, 0.42, world.relief.at(x, z));
-    for (const [x, z] of plan.mast) world.post(x, z, 0.16, world.relief.at(x, z));
+    if (plan.rise) (world.rises ||= []).push(plan.rise);
+    for (const r of plan.counters || []) r.forEach((p, i) => { const q = r[(i + 1) % r.length]; world.walls.add({ ax: p[0], az: p[1], bx: q[0], bz: q[1], rail: true, lo: -1e9, h: world.relief.at(...p) + 1.05 }); });
+    for (const [x, z] of plan.posts || []) world.post(x, z, 0.42, world.relief.at(x, z));
+    for (const [x, z] of plan.mast || []) world.post(x, z, 0.16, world.relief.at(x, z));
   }
 }

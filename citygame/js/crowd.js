@@ -19,9 +19,14 @@ function choose({ lat = 40, lon = 0, date = new Date() }) {
   return [...own, ...list.slice(0, 11 - own.length)];
 }
 
+// on a weak line fewer different faces are fetched; judged by how fast the page itself came
+export function weak(list = performance.getEntriesByType('resource')) {
+  const l = list.filter((e) => e.transferSize > 15000); if (l.length < 2) return false;
+  return l.reduce((s, e) => s + e.transferSize, 0) / Math.max(1, Math.max(...l.map((e) => e.responseEnd)) - Math.min(...l.map((e) => e.startTime))) < 150;      // bytes a millisecond
+}
 // starts the downloads while the map is still loading
 export function invite(place) {
-  const names = choose(place), files = ['hero', ...names].map((k) => read(k).catch((e) => { console.warn('person:', k, e.message); return null; }));
+  const names = choose(place).slice(0, weak() ? 5 : 11), files = ['hero', ...names].map((k) => read(k).catch((e) => { console.warn('person:', k, e.message); return null; }));
   return { files, all: Promise.all(files) };
 }
 

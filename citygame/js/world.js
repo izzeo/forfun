@@ -104,10 +104,12 @@ export class World {
   }
   // what is under the feet: a bridge, the ground or the bottom of a river; surface: the water itself instead
   floor(x, z, y = this.relief.at(x, z), surface = false) {
-    const d = this.decks.length ? this.deck(x, z, y) : null, wet = this.sea.wet(x, z), g = wet ? this.sea.level.at(x, z) - (surface ? 0 : BED) : this.relief.at(x, z);
+    const d = this.decks.length ? this.deck(x, z, y) : null, wet = this.sea.wet(x, z), g = wet ? this.sea.level.at(x, z) - (surface ? 0 : BED) : this.relief.at(x, z) + (this.rises ? this.rise(x, z) : 0);
     const r = y > g + 1.8 && this.roofs ? this.roof(x, z, y) : null; if (r !== null) return r;
     return d === null ? g : wet ? d : Math.max(d, g);
   }
+  // steps and platforms of the places made by hand, above the ground
+  rise(x, z) { let h = 0; for (const f of this.rises) h = Math.max(h, f(x, z)); return h; }
   // the roof under (x, z) for someone as high as y; null when there is none or it is overhead
   roof(x, z, y) {
     for (let i = 0; i < this.boxes.length; i++) {

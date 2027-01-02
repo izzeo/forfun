@@ -7,7 +7,7 @@ const m4 = new THREE.Matrix4(), v = new THREE.Vector3(), nm = new THREE.Matrix3(
 export class Kit {
   constructor(mats) { this.mats = mats; this.bags = {}; this.own(null, 0); }
   // from here on shapes stand in this place's axes, at this height
-  own(f, y) { this.base = new THREE.Matrix4(); if (f) this.base.set(f.zz, 0, f.zx, f.ox, 0, 1, 0, y, -f.zx, 0, f.zz, f.oz, 0, 0, 0, 1); return this; }
+  own(f, y) { this.base = new THREE.Matrix4().makeTranslation(0, y, 0); if (f) this.base.set(f.zz, 0, f.zx, f.ox, 0, 1, 0, y, -f.zx, 0, f.zz, f.oz, 0, 0, 0, 1); return this; }
   add(mat, geo, colour = 0xffffff, x = 0, y = 0, z = 0, ry = 0, rz = 0) {
     const b = (this.bags[mat] ||= { p: [], n: [], u: [], c: [] }), g = geo.index ? geo.toNonIndexed() : geo, P = g.attributes.position, N = g.attributes.normal, V = g.attributes.uv, c = C(colour);
     m4.makeRotationFromEuler(new THREE.Euler(0, ry, rz, 'YXZ')).setPosition(x, y, z).premultiply(this.base); nm.setFromMatrix4(m4);
