@@ -77,8 +77,11 @@ export class Town {
     } else for (let i = 0; i < 5 && !ok; i++) { ok = placePed(p, this.world, me, early ? 6 : 55, 150); if (ok && !early && i < 4 && this.seen(p)) ok = false; }
     if (!ok) { p.alive = false; return false; }
     Object.assign(p, { who: r, pace: r.pace, hp: 100, brave: bold(r.mind), gesture: null, face: null, entered: null, calls: 0, turns: 0 }); r.ped = p; r.inside = null; r.rove = 0; r.met = Math.max(r.met, this.t - 42);
+    const s = this.free(); p.post = s; if (s) { Object.assign(p, { x: s[0], z: s[1], yaw: s[2], y: this.world.floor(s[0], s[1]), via: null, goal: null, route: null, gesture: s[3] ? 'talk' : null }); this.on.dress?.(p, r.sex, r.seed); return true; }
     this.on.dress?.(p, r.sex, r.seed); this.aim(r, p); return true;
   }
+  // at a market people stand at the counters: a free place there, or null
+  free() { if (!this.stands || Math.random() < 0.2) return null; const l = this.stands.filter((s) => !this.peds.some((q) => q.alive && q.post === s)).sort((a, b) => Math.hypot(a[0] - this.me.x, a[1] - this.me.z) - Math.hypot(b[0] - this.me.x, b[1] - this.me.z)).filter((s) => Math.hypot(s[0] - this.me.x, s[1] - this.me.z) > 5); return l[Math.floor(Math.random() * Math.min(l.length, 34))] || null; }
   seen(p) { const { me } = this, y = this.world.relief.at(p.x, p.z); return this.looking?.(p.x, p.z) !== false && Math.hypot(p.x - me.x, p.z - me.z) < 130 && this.world.sight(me.x, me.y + 1.7, me.z, p.x, y + 1.5, p.z) === 1; }
   leave(p) {
     const r = p.who; p.alive = false; p.who = null; if (!r) return;
@@ -163,16 +166,17 @@ export class Town {
       if (p.alive && Math.hypot(p.x - me.x, p.z - me.z) > NEAR) this.leave(p); else if (!p.alive && p.who) this.leave(p);
     }
     if ((this.tick += dt) < 0.25) return; const T = this.tick; this.tick = 0;
+    if (this.stands && peds.filter((q) => q.alive && q.post).length < this.want() * 0.75) { const p = peds.find((q) => q.alive && (!q.post || Math.hypot(q.x - me.x, q.z - me.z) > 60) && !q.foe && !q.who?.chatting && (Math.hypot(q.x - me.x, q.z - me.z) > 40 || !this.seen(q))); if (p) this.leave(p); }
     let n = 0; for (const p of peds) if (p.alive) n++;
     if (n < this.want()) { const p = peds.find((q) => !q.alive); if (p) this.enter(p, false); }
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i], r = p.who; if (!p.alive || !r) continue;
-      if (!p.foe && !p.goal && !p.via && !p.scared && p.down <= 0 && this.t > r.rove) { r.was = r.goalKind === 'stroll' ? 'stroll' : null; this.aim(r, p); }
-      if (r.chatting) { if (r.chatting.p === p) this.chat(r.chatting); continue; } if (p.pause <= 0) { p.face = null; p.gesture = null; }
+      if (p.post && (p.foe || p.scared)) p.post = null; if (!p.post && !p.foe && !p.goal && !p.via && !p.scared && p.down <= 0 && this.t > r.rove) { r.was = r.goalKind === 'stroll' ? 'stroll' : null; this.aim(r, p); }
+      if (r.chatting) { if (r.chatting.p === p) this.chat(r.chatting); continue; } if (p.pause <= 0) { p.face = null; p.gesture = p.post?.[3] && (this.t * 0.11 + i) % 1 < 0.5 ? 'talk' : null; }
       if (p.foe || p.scared || p.down > 0 || p.via) continue;
       const d = Math.hypot(p.x - me.x, p.z - me.z);
       if (d < 13 && !me.car && this.t - r.met > 45 && Math.cos(Math.atan2(me.x - p.x, me.z - p.z) - p.yaw) > 0.1 && this.world.sight(me.x, me.y + 1.5, me.z, p.x, p.y + 1.5, p.z) === 1) { this.react(p, d); if (r.met === this.t && (p.foe || p.scared || p.pause > 0)) continue; }
-      if (p.pause > 0 || this.t < r.chat || p.edge.road.deck) continue;
+      if (p.post || p.pause > 0 || this.t < r.chat || p.edge.road.deck) continue;
       for (let j = i + 1; j < peds.length; j++) {
         const q = peds[j], o = q.who; if (!q.alive || !o || o.chatting || q.pause > 0 || q.foe || q.scared || q.down > 0 || q.via || this.t < o.chat || Math.abs(p.x - q.x) > 2.6 || Math.abs(p.z - q.z) > 2.6 || Math.abs(p.y - q.y) > 1) continue;
         if (p.edge.kind === 'cross' || q.edge.kind === 'cross' || this.world.walks.busy(p.x, p.z) || this.world.walks.busy(q.x, q.z)) continue;      // not in the middle of the road

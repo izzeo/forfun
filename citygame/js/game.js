@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { HALF, inRing, keepLeft } from './osm.js';
 import { Traffic, carries } from './traffic.js';
 import { World, stepCar, carSpeed, collideCars, stepPed, turnTo, closest, CAR_AXLE } from './world.js';
+import { fenceOff } from './landmarks.js';
 import { plates } from './local.js';
 import { buildPlates } from './signs.js';
 import { settle, GROUPS } from './places.js';
@@ -31,7 +32,7 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   const { renderer, scene, camera, light, watch, hour, quality, shoot } = makeStage($('#view'));
   const places = settle(city, world);
   const slopes = new Map(); world.roofs = (b) => { if (!slopes.has(b)) slopes.set(b, facadeType(b) === 'home' ? pitched(b) : null); return slopes.get(b); };
-  const fences = raise(city, world);
+  const fences = raise(city, world); fenceOff(city, world);
   buildCity(city, world, scene, { far, photo, sat, trees }); buildFences(fences, scene);
   const doors = plates(city, world); buildPlates(doors, scene);
   // the real hour of the place, or the one chosen with the button
@@ -421,8 +422,15 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
     bubbles.update(dt, me);
     if (!me.car) { const p = parkour.look(), t = p && p.kind !== 'high' ? (p.kind === 'vault' ? 'Через' : 'Влезть') : 'Прыжок'; if (jumpEl.textContent !== t) jumpEl.textContent = t; }
   }
+  // real places arrive after the game has begun, when one is near
+  const sights = (city.landmarks || []).map((l) => ({ l, made: null, busy: false }));
+  const visit = () => sights.forEach((s) => {
+    if (s.made) { town.stands = s.made.update(me.x, me.z) ? s.l.plan.stands : null; return; }
+    if (s.busy || Math.hypot(s.l.at[0] - me.x, s.l.at[1] - me.z) > 700) return;
+    s.busy = true; s.l.load().then((m) => { s.made = m.build(s.l, world, scene); visit(); }).catch((e) => { console.error('landmark:', e); setTimeout(() => { s.busy = false; }, 8000); });
+  }); visit();
   setInterval(() => {
-    if (sound) listen();
+    visit(); if (sound) listen();
     const s = world.street(me.x, me.z, 40, (r) => r.name);
     // on foot the house one stands at, otherwise the street
     let door = null, dd = 14;
@@ -443,6 +451,6 @@ export function startGame(city, input, { heading = null, relief, far = null, pho
   draw();
   requestAnimationFrame((t) => { last = t; frame(t); });
   setCar(null); listen();
-  const state = { me, cars, peds, people, places, doors, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, traffic, fx, wound, boom, town, parkour, fences };
+  const state = { me, cars, peds, people, places, doors, sights, scene, world, city, renderer, camera, toast, setTime, setWet, carView, quality, sound, motor, air, fight, traffic, fx, wound, boom, town, parkour, fences };
   return state;
 }

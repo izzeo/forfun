@@ -93,6 +93,7 @@ function buildHouses(city, world, scene, photo, shot) {
   const cast = [0, 0, 0];
   if (shot) { for (let i = 0; i < shot.length; i++) cast[i % 3] += (shot[i] * 3) / shot.length; const m = (cast[0] + cast[1] + cast[2]) / 3; for (let k = 0; k < 3; k++) cast[k] -= m; }
   for (const b of city.buildings) {
+    if (b.made) continue;      // drawn by hand, see landmarks.js
     const type = facadeType(b), { bay, colours, floor = 3.1 } = TYPES[type];
     const k = `${Math.floor(b.ring[0][0] / SIZE)},${Math.floor(b.ring[0][1] / SIZE)}`;
     if (!chunks.has(k)) chunks.set(k, {});
@@ -377,11 +378,12 @@ function buildTrees(city, world, scene, crowns, kinds) {
   const signed = city.buildings.flatMap((b) => b.signs || []);      // names stay readable
   const clear = (x, z) => {
     const s = world.street(x, z, 16, (r) => r.drive);
-    return !(s && s.d < s.road.width / 2 + 0.6) && !world.inside(x, z) && !signed.some((p) => Math.hypot(p.x - x, p.z - z) < 5) && !world.sea.wet(x, z) && world.deck(x, z) === null;
+    return !(s && s.d < s.road.width / 2 + 0.6) && !(city.bare || []).some((r) => inRing(x, z, r)) && !world.inside(x, z) && !signed.some((p) => Math.hypot(p.x - x, p.z - z) < 5) && !world.sea.wet(x, z) && world.deck(x, z) === null;
   };
   for (const [x, z, h] of crowns || []) if (list.length < 6000 && clear(x, z)) list.push([x, z, h]);
   if (!list.length) list.push(...city.trees.slice(0, 2500));
   else crowns = list;
+  list.push(...(city.giants || []));
   if (crowns !== list) for (const a of city.areas) {
     if (!a.ring || !/park|wood/.test(a.kind)) continue;
     const xs = a.ring.map((p) => p[0]), zs = a.ring.map((p) => p[1]);

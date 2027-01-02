@@ -573,3 +573,17 @@ test('a house takes the nearest number, and what the map says stays; the plate l
   const l = plates(c, new World(c));
   assert.equal(l.length, 2); for (const p of l) { assert.ok(p.n[1] > 0.99, JSON.stringify(p.n)); assert.ok(p.z > -10 && p.z < -9.8); assert.ok(p.y > 2); }
 });
+
+import { claim, fenceOff, LANDMARKS, MARKET, STALLS } from '../js/landmarks.js';
+test('a handmade place takes its plot, one can walk into the market, and counters stop you', () => {
+  const at = LANDMARKS[0], c = parse({ elements: [{ type: 'way', id: 244834947, tags: { building: 'yes' }, geometry: [[0.0001, 0.0006], [0.0001, 0.001], [-0.0005, 0.001], [-0.0005, 0.0006]].map(([a, b]) => ({ lat: at.lat + a, lon: at.lon + b })) }] }, at.lat, at.lon);
+  c.lat = at.lat; c.lon = at.lon; assert.equal(claim(c), 1);
+  const mine = c.buildings.filter((b) => b.id === 244834947); assert.equal(mine.length, 1); assert.ok(mine[0].made);
+  const w = new World(c); fenceOff(c, w); const { market, stands } = c.landmarks[0].plan;
+  const walk = (x, z, dx, dz, n) => { const [a, b] = market.at(x, z), o = { x: a, z: b, y: 0 }, p = market.at(0, 0), q = market.at(dx, dz); for (let i = 0; i < n; i++) { o.x += (q[0] - p[0]) * 0.05; o.z += (q[1] - p[1]) * 0.05; w.push(o, 0.36); } return market.to(o.x, o.z); };
+  assert.ok(walk(3.2, 30, 0, -1, 1500)[1] < -40, 'through the portal into the hall');
+  assert.ok(walk(-30, 20, 0, -1, 800)[1] > 0, 'the front is solid');
+  const s = STALLS[0]; assert.ok(walk(s[0], s[1] + 5.5, 0, -1, 200)[1] > s[1] + s[3] / 2, 'a counter is solid');
+  for (const [x, z] of stands) { const o = { x, z, y: 0 }; w.push(o, 0.3); assert.ok(Math.hypot(o.x - x, o.z - z) < 0.4, 'people stand clear of the counters'); const [a, b] = market.to(x, z); assert.ok(Math.abs(a) < MARKET.hall && b < MARKET.front); }
+});
+test('elsewhere no place is claimed', () => { const c = parse(demoArea(LAT, LON), LAT, LON); c.lat = LAT; c.lon = LON; const n = c.buildings.length; assert.equal(claim(c), 0); assert.equal(c.buildings.length, n); });

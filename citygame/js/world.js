@@ -382,6 +382,7 @@ export function stepPed(p, dt, world, threats, cars = [], people = []) {
   p.scared = Math.max(0, p.scared - dt);
   if (p.stun > 0) { p.stun -= dt; p.x += p.vx * dt; p.z += p.vz * dt; const k = Math.exp(-6 * dt); p.vx *= k; p.vz *= k; world.push(p, PED_R); p.speed = 0; return; }
   if (p.pause > 0 && !p.scared && !p.foe) { p.pause -= dt; p.speed = 0; if (p.face) p.yaw = turnTo(p.yaw, Math.atan2(p.face.x - p.x, p.face.z - p.z), Math.min(1, dt * 7)); if (!threats.length) return; }      // stands and talks
+  if (p.post && !p.scared && !p.foe) { p.speed = 0; if (!(p.pause > 0)) p.yaw = turnTo(p.yaw, p.post[2], Math.min(1, dt * 3)); return; }      // at a counter
   let flee = null, pass = false;
   for (const c of threats) {
     if (c.ai && c.ai.loose <= 0) continue;      // a car that keeps to its lane frightens nobody
